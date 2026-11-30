@@ -19,7 +19,8 @@ export default defineConfig({
           taskbar: resolve(__dirname, 'src/preload/taskbar.ts'),
           island: resolve(__dirname, 'src/preload/island.ts'),
           controls: resolve(__dirname, 'src/preload/controls.ts'),
-          settings: resolve(__dirname, 'src/preload/settings.ts')
+          settings: resolve(__dirname, 'src/preload/settings.ts'),
+          launchpad: resolve(__dirname, 'src/preload/launchpad.ts')
         }
       }
     }
@@ -38,7 +39,8 @@ export default defineConfig({
           taskbar: resolve(__dirname, 'src/renderer/taskbar/index.html'),
           island: resolve(__dirname, 'src/renderer/island/index.html'),
           controls: resolve(__dirname, 'src/renderer/controls/index.html'),
-          settings: resolve(__dirname, 'src/renderer/settings/index.html')
+          settings: resolve(__dirname, 'src/renderer/settings/index.html'),
+          launchpad: resolve(__dirname, 'src/renderer/launchpad/index.html')
         },
         output: {
           // Keep each window's HTML in its own folder so loadFile() paths match

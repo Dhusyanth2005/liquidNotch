@@ -14,24 +14,23 @@ export interface AppInfo {
 export const Taskbar: React.FC = () => {
   const [runningApps, setRunningApps] = useState<AppInfo[]>([])
   const [pinnedExes, setPinnedExes] = useState<string[]>([])
+  const [binIcon, setBinIcon] = useState('')
   const [visible, setVisible] = useState(false)
   const [time, setTime] = useState('')
   const api = (window as any).electronAPI
 
-  // ── Clock ──────────────────────────────────────────────────────────────
+  // ── Clock ─────────────────────────────────────────────────────────────
   useEffect(() => {
-    const update = () => {
-      const now = new Date()
-      setTime(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
-    }
+    const update = () => setTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
     update()
     const id = setInterval(update, 1000)
     return () => clearInterval(id)
   }, [])
 
-  // ── Load pinned list once ──────────────────────────────────────────────
+  // ── Load pinned list & Recycle Bin icon once ───────────────────────────
   useEffect(() => {
     api?.getPinned?.().then((p: string[]) => setPinnedExes(p ?? []))
+    api?.getRecycleBinIcon?.().then((b64: string) => { if (b64) setBinIcon(b64) })
   }, [api])
 
   // ── Merge helper (stable ref-based) ──────────────────────────────────
@@ -106,8 +105,29 @@ export const Taskbar: React.FC = () => {
         animate={visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 28, scale: 0.96 }}
         transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.8 }}
       >
-        {/* Clock */}
-        <span className="taskbar-time">{time}</span>
+        {/* App Launcher (2x2 grid icon) */}
+        <motion.button
+          className="app-icon-btn"
+          onClick={() => api?.toggleLaunchpad?.()}
+          whileTap={{ scale: 0.94 }}
+          title="Applications"
+          style={{ cursor: 'pointer' }}
+        >
+          <svg width="26" height="26" viewBox="0 0 100 100" fill="none">
+            {/* Top-left blue */}
+            <rect x="6" y="6" width="40" height="40" rx="11" fill="#0B5ED7" />
+            <rect x="9" y="6" width="37" height="37" rx="10" fill="#0D8BFF" />
+            {/* Top-right blue */}
+            <rect x="54" y="6" width="40" height="40" rx="11" fill="#0B5ED7" />
+            <rect x="57" y="6" width="37" height="37" rx="10" fill="#0D8BFF" />
+            {/* Bottom-left blue */}
+            <rect x="6" y="54" width="40" height="40" rx="11" fill="#0B5ED7" />
+            <rect x="9" y="54" width="37" height="37" rx="10" fill="#0D8BFF" />
+            {/* Bottom-right light gray */}
+            <rect x="54" y="54" width="40" height="40" rx="11" fill="#CBD5E1" />
+            <rect x="57" y="54" width="37" height="37" rx="10" fill="#E2E8F0" />
+          </svg>
+        </motion.button>
 
         {/* Divider */}
         {displayApps.length > 0 && <div className="taskbar-divider" />}
@@ -129,15 +149,33 @@ export const Taskbar: React.FC = () => {
         {/* Divider */}
         <div className="taskbar-divider" />
 
-        {/* Settings */}
+        {/* Recycle Bin */}
         <motion.button
-          className="settings-btn"
-          onClick={() => api?.openSettings?.()}
+          className="app-icon-btn"
+          onClick={() => api?.openRecycleBin?.()}
           whileTap={{ scale: 0.94 }}
-          title="Settings"
+          title="Recycle Bin"
+          style={{ cursor: 'pointer' }}
         >
-          ⚙
+          {binIcon ? (
+            <img
+              src={`data:image/png;base64,${binIcon}`}
+              alt="Recycle Bin"
+              draggable={false}
+            />
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <path d="M10 11v6" />
+              <path d="M14 11v6" />
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+            </svg>
+          )}
         </motion.button>
+
+        {/* Clock */}
+        <span className="taskbar-time">{time}</span>
       </motion.div>
     </div>
   )

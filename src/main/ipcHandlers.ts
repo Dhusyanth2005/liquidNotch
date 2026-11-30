@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { spawn } from 'child_process'
 import { native } from './nativeBridge'
 import type { WindowManager } from './windowManager'
 import type { ConfigManager } from './configManager'
@@ -75,6 +76,17 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   // ─── Windows ───────────────────────────────────────────────────────────────
   ipcMain.handle('window:toggleControls', () => wm.toggleControls())
   ipcMain.handle('window:openSettings',   () => wm.createSettingsWindow())          // our own settings
+  ipcMain.handle('window:toggleLaunchpad', () => wm.toggleLaunchpad())
+  ipcMain.handle('window:closeLaunchpad',  () => wm.closeLaunchpad())
+  ipcMain.handle('launchpad:apps',   () => native.getInstalledApps())
+  ipcMain.handle('launchpad:launch', (_e, appId: string) => {
+    native.launchInstalledApp(appId)
+    wm.closeLaunchpad()
+  })
+  ipcMain.handle('system:recycleBin', () => {
+    spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref()
+  })
+  ipcMain.handle('system:recycleBinIcon', () => native.getRecycleBinIcon())
   ipcMain.handle('island:resize', (_e, w: number, h: number) => wm.resizeIsland(w, h))
   ipcMain.handle('taskbar:hide',  () => native.hideWindowsTaskbar())
   ipcMain.handle('taskbar:show',  () => native.showWindowsTaskbar())
@@ -84,6 +96,8 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   // ─── Start background push loops ───────────────────────────────────────────
   startMediaPolling(wm)
   startAppsPolling(wm)
+  // Warm up Launchpad installed apps cache in background
+  setTimeout(() => { native.getInstalledApps().catch(() => {}) }, 3000)
 }
 
 // ─── Media polling (async — PS takes ~1-2 s) ──────────────────────────────────

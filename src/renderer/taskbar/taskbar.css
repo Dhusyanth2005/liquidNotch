@@ -94,6 +94,7 @@ html, body, #root {
   background: transparent;
   padding: 0;
   position: relative;
+  cursor: pointer;
   transition: background 0.15s ease;
 }
 

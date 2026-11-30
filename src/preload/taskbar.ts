@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Windows
   openSettings: () => ipcRenderer.invoke('window:openSettings'),
+  openRecycleBin: () => ipcRenderer.invoke('system:recycleBin'),
+  getRecycleBinIcon: () => ipcRenderer.invoke('system:recycleBinIcon'),
+  toggleLaunchpad: () => ipcRenderer.invoke('window:toggleLaunchpad'),
   toggleControls: () => ipcRenderer.invoke('window:toggleControls'),
 
   // Push events from main

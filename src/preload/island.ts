@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Window
   resizeIsland:   (w: number, h: number) => ipcRenderer.invoke('island:resize', w, h),
   toggleControls: ()                     => ipcRenderer.invoke('window:toggleControls'),
+  openSettings:   ()                     => ipcRenderer.invoke('window:openSettings'),
 
   // Push from main
   onMediaPush: (cb: (m: any) => void) => {

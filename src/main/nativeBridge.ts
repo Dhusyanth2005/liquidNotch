@@ -75,10 +75,13 @@ function tryAddon(): any {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface AppInfo { pid: number; hwnd: number; title: string; exe: string; icon: string }
+export interface InstalledApp { name: string; appId: string; icon: string }
 export interface MediaInfo { title: string; artist: string; album: string; albumArt: string | null; isPlaying: boolean; duration: number; position: number }
 export interface BatteryInfo { percentage: number; isCharging: boolean; timeRemaining: number }
 export interface WifiInfo { connected: boolean; ssid: string; signalStrength: number; enabled: boolean }
 export interface BtInfo { enabled: boolean; devices: { name: string; connected: boolean }[] }
+
+let _installedAppsCache: InstalledApp[] | null = null
 
 // ─── Native bridge ────────────────────────────────────────────────────────────
 
@@ -595,6 +598,174 @@ Write-Output "$ssidVal|$connected"
   // ── Bluetooth stub ────────────────────────────────────────────────────────
   getBluetoothStatus(): BtInfo { return { enabled: false, devices: [] } },
   setBluetoothEnabled(_: boolean): void { },
+
+  // ── Real Windows Recycle Bin icon ─────────────────────────────────────────
+  async getRecycleBinIcon(): Promise<string> {
+    const script = `
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public class StockIcon {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct SHSTOCKICONINFO {
+        public uint cbSize;
+        public IntPtr hIcon;
+        public int iSysImageIndex;
+        public int iIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szPath;
+    }
+    [DllImport("shell32.dll")] public static extern int SHGetStockIconInfo(uint siid, uint uFlags, ref SHSTOCKICONINFO psii);
+    [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+
+    public static string GetBinIconBase64(uint siid) {
+        var info = new SHSTOCKICONINFO();
+        info.cbSize = (uint)Marshal.SizeOf(typeof(SHSTOCKICONINFO));
+        int hr = SHGetStockIconInfo(siid, 0x00000100, ref info);
+        if (hr != 0 || info.hIcon == IntPtr.Zero) return "";
+        try {
+            using (Icon ic = Icon.FromHandle(info.hIcon))
+            using (Bitmap bmp = ic.ToBitmap())
+            using (MemoryStream ms = new MemoryStream()) {
+                bmp.Save(ms, ImageFormat.Png);
+                return Convert.ToBase64String(ms.ToArray());
+            }
+        } finally {
+            DestroyIcon(info.hIcon);
+        }
+    }
+}
+'@ -IgnoreWarnings 2>$null
+$siid = 31
+try {
+    $sh = New-Object -ComObject Shell.Application
+    if ($sh.Namespace(0x0A).Items().Count -gt 0) { $siid = 32 }
+} catch {}
+Write-Output ([StockIcon]::GetBinIconBase64($siid))
+`
+    return await runPS(script, 8_000)
+  },
+
+  // ── Installed apps for Launchpad (cached) ─────────────────────────────────
+  async getInstalledApps(): Promise<InstalledApp[]> {
+    if (_installedAppsCache && _installedAppsCache.length > 0) {
+      return _installedAppsCache
+    }
+    const script = `
+$ErrorActionPreference = 'SilentlyContinue'
+# Map Start Menu .lnk names -> target exe paths
+$lnkMap = @{}
+$wsh = New-Object -ComObject WScript.Shell
+$smDirs = @(
+    "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
+    "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs"
+)
+foreach ($d in $smDirs) {
+    if (-not (Test-Path $d)) { continue }
+    Get-ChildItem -Path $d -Filter '*.lnk' -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+        try {
+            $sc = $wsh.CreateShortcut($_.FullName)
+            $tp = $sc.TargetPath
+            if ($tp -and $tp -like '*.exe' -and (Test-Path $tp)) {
+                $base = [System.IO.Path]::GetFileNameWithoutExtension($_.Name).ToLower()
+                if (-not $lnkMap.ContainsKey($base)) { $lnkMap[$base] = $tp }
+            }
+        } catch {}
+    }
+}
+
+# Map UWP PackageFamilyName -> InstallLocation
+$appxMap = @{}
+Get-AppxPackage -ErrorAction SilentlyContinue | ForEach-Object {
+    if ($_.PackageFamilyName -and $_.InstallLocation) {
+        $appxMap[$_.PackageFamilyName] = $_.InstallLocation
+    }
+}
+
+# KnownFolder GUIDs used by Get-StartApps
+$kf = @{
+    '{6D809377-6AF0-444B-8957-A3773F02200E}' = $env:ProgramFiles
+    '{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}' = \${env:ProgramFiles(x86)}
+    '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}' = "$env:SystemRoot\\System32"
+    '{F38BF404-1D43-42F2-9305-67DE0B28FC23}' = $env:SystemRoot
+}
+
+$seen = @{}
+$list = @()
+foreach ($sa in (Get-StartApps | Sort-Object Name)) {
+    $name = [string]$sa.Name
+    $id   = [string]$sa.AppID
+    if (-not $name -or -not $id) { continue }
+    $nLow = $name.ToLower()
+    if ($nLow -like '*uninstall*' -or $nLow -like '*help*' -or $id -like '*.chm' -or $id -like '*.url' -or $id -like 'http*') { continue }
+    if ($seen[$nLow]) { continue }
+    $seen[$nLow] = $true
+
+    $exePath = ''
+    foreach ($guid in $kf.Keys) {
+        if ($id.StartsWith($guid, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $candidate = $kf[$guid] + $id.Substring($guid.Length)
+            if (Test-Path $candidate) { $exePath = $candidate }
+            break
+        }
+    }
+    if (-not $exePath -and $id -like '*.exe' -and (Test-Path $id)) { $exePath = $id }
+    if (-not $exePath -and $lnkMap.ContainsKey($nLow)) { $exePath = $lnkMap[$nLow] }
+
+    $iconB64 = ''
+    if (-not $exePath -and $id -like '*!*') {
+        $fam = $id.Split('!')[0]
+        if ($appxMap.ContainsKey($fam)) {
+            $loc = $appxMap[$fam]
+            $logo = Get-ChildItem -Path $loc -Recurse -Filter '*Square44x44Logo*.png' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*contrast*' } | Select-Object -First 1
+            if (-not $logo) { $logo = Get-ChildItem -Path $loc -Recurse -Filter '*AppList*.png' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+            if (-not $logo) { $logo = Get-ChildItem -Path $loc -Recurse -Filter '*Logo*.png' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+            if ($logo) {
+                try { $iconB64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($logo.FullName)) } catch {}
+            }
+        }
+    }
+
+    $list += [PSCustomObject]@{
+        name  = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($name))
+        appId = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($id))
+        exe   = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($exePath))
+        icon  = $iconB64
+    }
+}
+if ($list.Count -eq 0) { Write-Output '[]'; exit }
+ConvertTo-Json -InputObject @($list) -Compress -Depth 2
+`
+    const out = await runPS(script, 20_000)
+    const trimmed = (out ?? '').trim()
+    if (!trimmed || trimmed === '[]') return []
+    let raw: any[]
+    try { const p = JSON.parse(trimmed); raw = Array.isArray(p) ? p : [p] }
+    catch { return [] }
+
+    const apps = await Promise.all(raw.map(async (a): Promise<InstalledApp> => {
+      const name  = a.name  ? Buffer.from(String(a.name),  'base64').toString('utf8') : ''
+      const appId = a.appId ? Buffer.from(String(a.appId), 'base64').toString('utf8') : ''
+      const exe   = a.exe   ? Buffer.from(String(a.exe),   'base64').toString('utf8') : ''
+      const icon  = a.icon  ? String(a.icon) : (exe ? await getElectronIcon(exe) : '')
+      return { name, appId, icon }
+    }))
+
+    _installedAppsCache = apps.filter(a => a.name && a.appId)
+    return _installedAppsCache
+  },
+
+  launchInstalledApp(appId: string): void {
+    const child = spawn('explorer.exe', [`shell:AppsFolder\\${appId}`], {
+      detached: true,
+      stdio: 'ignore'
+    })
+    child.unref()
+  },
 }
 
 // ── Send a virtual media key (fire-and-forget) ────────────────────────────────

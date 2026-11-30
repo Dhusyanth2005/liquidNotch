@@ -176,6 +176,7 @@ export const Island: React.FC = () => {
               <div className="panel-tabs">
                 <button className={`tab-btn${tab==='music'    ? ' tab-active':''}`} onClick={()=>setTab('music')}>Music</button>
                 <button className={`tab-btn${tab==='controls' ? ' tab-active':''}`} onClick={()=>setTab('controls')}>Controls</button>
+                <button className="tab-btn" onClick={()=>api?.openSettings?.()}>Settings</button>
               </div>
               <button className="close-btn" onClick={toggleExpand}><IcClose /></button>
             </div>
