@@ -1,5 +1,25 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import {
+  Pin,
+  PinOff,
+  AppWindow,
+  Globe,
+  Code2,
+  Folder,
+  Music,
+  MessageSquare,
+  Briefcase,
+  Terminal,
+  FileText,
+  BarChart2,
+  Mail,
+  Users,
+  Video,
+  Gamepad2,
+  Image as ImageIcon,
+  Palette
+} from 'lucide-react'
 import type { AppInfo } from './Taskbar'
 
 interface Props {
@@ -15,31 +35,30 @@ interface ContextMenuState {
   y: number
 }
 
-// Map exe names to emoji fallbacks (shown when no Windows icon available)
-function getEmoji(exe: string): string {
+// Map exe names to Lucide icon fallbacks (shown when no Windows icon available)
+function FallbackIcon({ exe }: { exe: string }) {
   const n = exe.toLowerCase()
-  if (n.includes('chrome'))                            return '🌐'
-  if (n.includes('firefox'))                           return '🦊'
-  if (n.includes('msedge') || n.includes('edge'))     return '🔵'
-  if (n.includes('code') || n.includes('vscode'))     return '💻'
-  if (n.includes('explorer'))                          return '📁'
-  if (n.includes('spotify'))                           return '🎵'
-  if (n.includes('discord'))                           return '💬'
-  if (n.includes('slack'))                             return '💼'
-  if (n.includes('terminal') || n.includes('wt'))     return '⬛'
-  if (n.includes('powershell'))                        return '🔷'
-  if (n.includes('cmd'))                               return '⬛'
-  if (n.includes('notepad'))                           return '📝'
-  if (n.includes('winword'))                           return '📄'
-  if (n.includes('excel'))                             return '📊'
-  if (n.includes('outlook'))                           return '📧'
-  if (n.includes('teams'))                             return '👥'
-  if (n.includes('zoom'))                              return '📹'
-  if (n.includes('steam'))                             return '🎮'
-  if (n.includes('obs'))                               return '🔴'
-  if (n.includes('figma'))                             return '🎨'
-  if (n.includes('photoshop'))                         return '🖼'
-  return '📦'
+  const props = { size: 20, strokeWidth: 1.8, color: 'rgba(255,255,255,0.85)' }
+  if (n.includes('chrome') || n.includes('firefox') || n.includes('msedge') || n.includes('edge') || n.includes('brave')) {
+    return <Globe {...props} />
+  }
+  if (n.includes('code') || n.includes('vscode'))     return <Code2 {...props} />
+  if (n.includes('explorer'))                          return <Folder {...props} />
+  if (n.includes('spotify'))                           return <Music {...props} />
+  if (n.includes('discord'))                           return <MessageSquare {...props} />
+  if (n.includes('slack'))                             return <Briefcase {...props} />
+  if (n.includes('terminal') || n.includes('wt') || n.includes('powershell') || n.includes('cmd')) {
+    return <Terminal {...props} />
+  }
+  if (n.includes('notepad') || n.includes('winword'))  return <FileText {...props} />
+  if (n.includes('excel'))                             return <BarChart2 {...props} />
+  if (n.includes('outlook'))                           return <Mail {...props} />
+  if (n.includes('teams'))                             return <Users {...props} />
+  if (n.includes('zoom') || n.includes('obs'))         return <Video {...props} />
+  if (n.includes('steam'))                             return <Gamepad2 {...props} />
+  if (n.includes('figma'))                             return <Palette {...props} />
+  if (n.includes('photoshop'))                         return <ImageIcon {...props} />
+  return <AppWindow {...props} />
 }
 
 function exeBase(exe: string): string {
@@ -81,13 +100,14 @@ export const AppIcon: React.FC<Props> = ({ app, running, onClick, onPin, onUnpin
   }, [onUnpin])
 
   const hasIcon = !!app.icon && !iconError
+  const canClick = running || !!app.appId
 
   return (
     <>
       <motion.div
         className={`app-icon-wrapper${!running ? ' app-icon-pinned-only' : ''}`}
         initial={{ opacity: 0, scale: 0.5 }}
-        animate={{ opacity: running ? 1 : 0.45, scale: 1 }}
+        animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.5, width: 0 }}
         transition={{ type: 'spring', stiffness: 400, damping: 20 }}
         layout
@@ -95,10 +115,10 @@ export const AppIcon: React.FC<Props> = ({ app, running, onClick, onPin, onUnpin
       >
         <motion.button
           className="app-icon-btn"
-          onClick={running ? onClick : undefined}
-          whileTap={running ? { scale: 0.94 } : {}}
+          onClick={canClick ? onClick : undefined}
+          whileTap={canClick ? { scale: 0.94 } : {}}
           title={app.title || displayName}
-          style={{ cursor: running ? 'pointer' : 'default' }}
+          style={{ cursor: canClick ? 'pointer' : 'default' }}
         >
           {hasIcon ? (
             <img
@@ -108,12 +128,14 @@ export const AppIcon: React.FC<Props> = ({ app, running, onClick, onPin, onUnpin
               draggable={false}
             />
           ) : (
-            <div className="app-icon-placeholder">{getEmoji(app.exe)}</div>
+            <div className="app-icon-placeholder"><FallbackIcon exe={app.exe} /></div>
           )}
 
           {/* Pin badge */}
           {app.isPinned && (
-            <div className="pin-badge" title="Pinned">📌</div>
+            <div className="pin-badge" title="Pinned">
+              <Pin size={9} strokeWidth={2.4} color="#fff" />
+            </div>
           )}
         </motion.button>
 
@@ -138,17 +160,17 @@ export const AppIcon: React.FC<Props> = ({ app, running, onClick, onPin, onUnpin
 
             {running && (
               <button className="ctx-item" onClick={() => { setCtx(null); onClick() }}>
-                <span>🪟</span> Bring to Front
+                <AppWindow size={14} strokeWidth={2} /> Bring to Front
               </button>
             )}
 
             {app.isPinned ? (
               <button className="ctx-item" onClick={handleUnpin}>
-                <span>📌</span> Unpin from Taskbar
+                <PinOff size={14} strokeWidth={2} /> Unpin from Taskbar
               </button>
             ) : (
               <button className="ctx-item" onClick={handlePin}>
-                <span>📍</span> Pin to Taskbar
+                <Pin size={14} strokeWidth={2} /> Pin to Taskbar
               </button>
             )}
           </motion.div>

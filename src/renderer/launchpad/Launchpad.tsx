@@ -1,10 +1,17 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { Pin, PinOff, ExternalLink } from 'lucide-react'
 
 interface InstalledApp {
   name: string
   appId: string
+  exe: string
   icon: string
+}
+
+interface CtxMenu {
+  app: InstalledApp
+  x: number
+  y: number
 }
 
 const APPS_PER_PAGE = 35 // 7 columns x 5 rows
@@ -14,35 +21,55 @@ export const Launchpad: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
+  const [pinnedKeys, setPinnedKeys] = useState<string[]>([])
+  const [ctx, setCtx] = useState<CtxMenu | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const appsRef = useRef<InstalledApp[]>([])
+  const ctxRef = useRef<HTMLDivElement>(null)
   const api = (window as any).electronAPI
 
   const loadApps = () => {
     api?.getInstalledApps?.().then((list: InstalledApp[]) => {
-      if (Array.isArray(list)) setApps(list)
+      if (Array.isArray(list)) {
+        appsRef.current = list
+        setApps(list)
+      }
       setLoading(false)
     }).catch(() => setLoading(false))
   }
 
   useEffect(() => {
     loadApps()
+    api?.getPinned?.().then((keys: string[]) => {
+      if (Array.isArray(keys)) setPinnedKeys(keys)
+    })
+    api?.onPinnedUpdate?.((keys: string[]) => {
+      if (Array.isArray(keys)) setPinnedKeys(keys)
+    })
     api?.onOpened?.(() => {
+      if (appsRef.current.length === 0) loadApps()
+      api?.getPinned?.().then((keys: string[]) => {
+        if (Array.isArray(keys)) setPinnedKeys(keys)
+      })
+      requestAnimationFrame(() => searchRef.current?.focus())
+    })
+    api?.onClosed?.(() => {
+      setCtx(null)
       setQuery('')
       setPage(0)
-      setTimeout(() => searchRef.current?.focus(), 60)
-      loadApps()
     })
   }, [api])
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') api?.close?.()
-      if (e.key === 'ArrowRight') setPage(p => Math.min(totalPages - 1, p + 1))
-      if (e.key === 'ArrowLeft') setPage(p => Math.max(0, p - 1))
+    if (!ctx) return
+    const onDown = (e: MouseEvent) => {
+      if (ctxRef.current && !ctxRef.current.contains(e.target as Node)) {
+        setCtx(null)
+      }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [ctx])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -54,14 +81,54 @@ export const Launchpad: React.FC = () => {
   const safePage = Math.min(page, totalPages - 1)
   const pageApps = filtered.slice(safePage * APPS_PER_PAGE, (safePage + 1) * APPS_PER_PAGE)
 
-  useEffect(() => { setPage(0) }, [query])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (ctx) setCtx(null)
+        else api?.close?.()
+      }
+      if (e.key === 'ArrowRight') setPage(p => Math.min(totalPages - 1, p + 1))
+      if (e.key === 'ArrowLeft') setPage(p => Math.max(0, p - 1))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [api, totalPages, ctx])
+
+  useEffect(() => { setPage(0); setCtx(null) }, [query])
 
   const handleWheel = (e: React.WheelEvent) => {
+    setCtx(null)
     if (totalPages <= 1) return
     if (e.deltaY > 30 || e.deltaX > 30) {
       setPage(p => Math.min(totalPages - 1, p + 1))
     } else if (e.deltaY < -30 || e.deltaX < -30) {
       setPage(p => Math.max(0, p - 1))
+    }
+  }
+
+  const getAppKey = (app: InstalledApp) =>
+    (app.exe || app.name.toLowerCase().replace(/[^a-z0-9]/g, '')).toLowerCase()
+
+  const handleContextMenu = (e: React.MouseEvent, app: InstalledApp) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const menuW = 200
+    const menuH = 110
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 12)
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 12)
+    setCtx({ app, x, y })
+  }
+
+  const handleTogglePin = async (app: InstalledApp) => {
+    const key = getAppKey(app)
+    const isPinned = pinnedKeys.includes(key)
+    setCtx(null)
+    if (isPinned) {
+      setPinnedKeys(prev => prev.filter(k => k !== key))
+      await api?.unpinApp?.(key)
+    } else {
+      setPinnedKeys(prev => [...new Set([...prev, key])])
+      await api?.pinApp?.({ key, name: app.name, appId: app.appId, icon: app.icon })
     }
   }
 
@@ -107,37 +174,34 @@ export const Launchpad: React.FC = () => {
         ) : pageApps.length === 0 ? (
           <div className="lp-empty">No applications found</div>
         ) : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={safePage + '_' + query}
-              className="lp-grid"
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
-              transition={{ duration: 0.14 }}
-              onClick={(e) => {
-                if (e.target === e.currentTarget) api?.close?.()
-              }}
-            >
-              {pageApps.map((app) => (
-                <button
-                  key={app.appId}
-                  className="lp-app-item"
-                  onClick={() => api?.launchApp?.(app.appId)}
-                  title={app.name}
-                >
-                  <div className="lp-app-icon-box">
-                    {app.icon ? (
-                      <img src={`data:image/png;base64,${app.icon}`} alt={app.name} draggable={false} />
-                    ) : (
-                      <div className="lp-app-fallback">{app.name.charAt(0).toUpperCase()}</div>
-                    )}
-                  </div>
-                  <span className="lp-app-name">{app.name}</span>
-                </button>
-              ))}
-            </motion.div>
-          </AnimatePresence>
+          <div
+            className="lp-grid"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) api?.close?.()
+            }}
+          >
+            {pageApps.map((app) => (
+              <button
+                key={app.appId}
+                className="lp-app-item"
+                onClick={() => {
+                  if (ctx) { setCtx(null); return }
+                  api?.launchApp?.(app.appId)
+                }}
+                onContextMenu={(e) => handleContextMenu(e, app)}
+                title={app.name}
+              >
+                <div className="lp-app-icon-box">
+                  {app.icon ? (
+                    <img src={`data:image/png;base64,${app.icon}`} alt={app.name} draggable={false} />
+                  ) : (
+                    <div className="lp-app-fallback">{app.name.charAt(0).toUpperCase()}</div>
+                  )}
+                </div>
+                <span className="lp-app-name">{app.name}</span>
+              </button>
+            ))}
+          </div>
         )}
       </div>
 
@@ -152,6 +216,39 @@ export const Launchpad: React.FC = () => {
               aria-label={`Page ${i + 1}`}
             />
           ))}
+        </div>
+      )}
+
+      {/* Right-click Context Menu */}
+      {ctx && (
+        <div
+          ref={ctxRef}
+          className="lp-ctx-menu"
+          style={{ left: ctx.x, top: ctx.y }}
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="lp-ctx-title">{ctx.app.name}</div>
+          <div className="lp-ctx-divider" />
+          <button
+            className="lp-ctx-item"
+            onClick={() => handleTogglePin(ctx.app)}
+          >
+            {pinnedKeys.includes(getAppKey(ctx.app))
+              ? <PinOff size={14} strokeWidth={2} />
+              : <Pin size={14} strokeWidth={2} />}
+            {pinnedKeys.includes(getAppKey(ctx.app)) ? 'Unpin from Taskbar' : 'Pin to Taskbar'}
+          </button>
+          <button
+            className="lp-ctx-item"
+            onClick={() => {
+              const id = ctx.app.appId
+              setCtx(null)
+              api?.launchApp?.(id)
+            }}
+          >
+            <ExternalLink size={14} strokeWidth={2} />
+            Open
+          </button>
         </div>
       )}
     </div>

@@ -4,12 +4,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Apps
   getApps: () => ipcRenderer.invoke('taskbar:apps'),
   launchApp: (hwnd: number) => ipcRenderer.invoke('taskbar:launch', hwnd),
+  launchInstalledApp: (appId: string) => ipcRenderer.invoke('taskbar:launchInstalled', appId),
   getAppIcon: (hwnd: number) => ipcRenderer.invoke('taskbar:icon', hwnd),
 
   // Pinned apps
   getPinned: () => ipcRenderer.invoke('pinned:get'),
+  getPinnedMeta: () => ipcRenderer.invoke('pinned:getMeta'),
   pinApp: (exe: string) => ipcRenderer.invoke('pinned:add', exe),
   unpinApp: (exe: string) => ipcRenderer.invoke('pinned:remove', exe),
+  onPinnedUpdate: (cb: (data: { keys: string[]; meta: Record<string, any> }) => void) => {
+    ipcRenderer.on('taskbar:pinned:update', (_e, data) => cb(data))
+  },
 
   // Config
   getConfig: (key: string) => ipcRenderer.invoke('config:get', key),

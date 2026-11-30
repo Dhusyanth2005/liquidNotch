@@ -1,5 +1,6 @@
-import { ipcMain } from 'electron'
+import { ipcMain, clipboard } from 'electron'
 import { spawn } from 'child_process'
+import os from 'os'
 import { native } from './nativeBridge'
 import type { WindowManager } from './windowManager'
 import type { ConfigManager } from './configManager'
@@ -47,14 +48,44 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   })
 
   // ─── Pinned apps ───────────────────────────────────────────────────────────
+  const broadcastPinned = () => {
+    const keys = (config.get('pinnedApps' as any) as string[]) ?? []
+    const meta = (config.get('pinnedAppMeta' as any) as Record<string, any>) ?? {}
+    const tw = wm.get('taskbar')
+    if (tw && !tw.isDestroyed()) tw.webContents.send('taskbar:pinned:update', { keys, meta })
+    const lw = wm.get('launchpad')
+    if (lw && !lw.isDestroyed()) lw.webContents.send('launchpad:pinned:update', keys)
+  }
+
   ipcMain.handle('pinned:get', () => (config.get('pinnedApps' as any) as string[]) ?? [])
+  ipcMain.handle('pinned:getMeta', () => (config.get('pinnedAppMeta' as any) as Record<string, any>) ?? {})
   ipcMain.handle('pinned:add', (_e, exe: string) => {
     const pinned: string[] = (config.get('pinnedApps' as any) as string[]) ?? []
     if (!pinned.includes(exe)) config.set('pinnedApps' as any, [...pinned, exe])
+    broadcastPinned()
+  })
+  ipcMain.handle('pinned:addMeta', (_e, item: { key: string; name: string; appId: string; icon: string }) => {
+    const pinned: string[] = (config.get('pinnedApps' as any) as string[]) ?? []
+    if (!pinned.includes(item.key)) config.set('pinnedApps' as any, [...pinned, item.key])
+    const meta = (config.get('pinnedAppMeta' as any) as Record<string, any>) ?? {}
+    config.set('pinnedAppMeta' as any, {
+      ...meta,
+      [item.key]: { name: item.name, appId: item.appId, icon: item.icon }
+    })
+    broadcastPinned()
   })
   ipcMain.handle('pinned:remove', (_e, exe: string) => {
     const pinned: string[] = (config.get('pinnedApps' as any) as string[]) ?? []
     config.set('pinnedApps' as any, pinned.filter(p => p !== exe))
+    const meta = { ...((config.get('pinnedAppMeta' as any) as Record<string, any>) ?? {}) }
+    if (exe in meta) {
+      delete meta[exe]
+      config.set('pinnedAppMeta' as any, meta)
+    }
+    broadcastPinned()
+  })
+  ipcMain.handle('taskbar:launchInstalled', (_e, appId: string) => {
+    native.launchInstalledApp(appId)
   })
 
   // ─── Wi-Fi ─────────────────────────────────────────────────────────────────
@@ -87,6 +118,24 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
     spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref()
   })
   ipcMain.handle('system:recycleBinIcon', () => native.getRecycleBinIcon())
+  ipcMain.handle('system:stats', () => {
+    const cpus = os.cpus()
+    let idle = 0, total = 0
+    for (const c of cpus) {
+      for (const k of Object.keys(c.times) as (keyof typeof c.times)[]) total += c.times[k]
+      idle += c.times.idle
+    }
+    const prev = (globalThis as any).__prevCpu ?? { idle, total }
+    const dIdle = idle - prev.idle
+    const dTotal = total - prev.total
+    ;(globalThis as any).__prevCpu = { idle, total }
+    const cpu = dTotal > 0 ? Math.max(0, Math.min(100, Math.round((1 - dIdle / dTotal) * 100))) : 4
+    const totalMem = os.totalmem()
+    const ram = Math.round(((totalMem - os.freemem()) / totalMem) * 100)
+    return { cpu, ram }
+  })
+  ipcMain.handle('clipboard:read', () => clipboard.readText())
+  ipcMain.handle('clipboard:write', (_e, text: string) => clipboard.writeText(text))
   ipcMain.handle('island:resize', (_e, w: number, h: number) => wm.resizeIsland(w, h))
   ipcMain.handle('taskbar:hide',  () => native.hideWindowsTaskbar())
   ipcMain.handle('taskbar:show',  () => native.showWindowsTaskbar())

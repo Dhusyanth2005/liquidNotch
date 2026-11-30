@@ -24,6 +24,8 @@ export class WindowManager {
   private _taskbarHideTimeout: ReturnType<typeof setTimeout> | null = null
   private _taskbarVisible = false
   private _taskbarHeight = 64
+  private _launchpadVisible = false
+  private _launchpadLastBlurAt = 0
 
   constructor(private config: ConfigManager) {}
 
@@ -31,6 +33,7 @@ export class WindowManager {
     await Promise.all([
       this.createTaskbarWindow(),
       this.createIslandWindow(),
+      this.createLaunchpadWindow(),
     ])
   }
 
@@ -63,7 +66,8 @@ export class WindowManager {
         preload: join(__dirname, '../preload/taskbar.js'),
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        sandbox: false,
+        backgroundThrottling: false
       }
     })
 
@@ -87,18 +91,17 @@ export class WindowManager {
     _screenW: number,
     screenH: number,
     barW: number,
-    barH: number,
+    _barH: number,
     xPos: number,
     yShown: number,
     _yHidden: number
   ): void {
     if (this._taskbarAutoHideTimer) clearInterval(this._taskbarAutoHideTimer)
 
-    // Extra vertical tolerance so the bar stays open even when cursor
-    // moves slightly above it (prevents the "stuck / snapping" feel).
-    const TOP_TOLERANCE = barH + 20   // px above the bar top edge
-    const HIDE_DEBOUNCE = 350          // ms cursor must be outside before hiding
-    let outsideSince = 0               // timestamp when cursor first left bar zone
+    // Tight vertical tolerance & short debounce so hide feels instant
+    const TOP_TOLERANCE = 8    // px above the bar top edge
+    const HIDE_DEBOUNCE = 80   // ms cursor must be outside before hiding
+    let outsideSince = 0       // timestamp when cursor first left bar zone
 
     this._taskbarAutoHideTimer = setInterval(() => {
       if (win.isDestroyed()) {
@@ -111,7 +114,7 @@ export class WindowManager {
       // Trigger open: cursor touches the last 3 px of screen bottom
       const atBottomEdge = cy >= screenH - 3
 
-      // Keep open: cursor is anywhere over (or just above) the visible bar
+      // Keep open: cursor is over (or within 8px above) the visible bar
       const overShownBar =
         this._taskbarVisible &&
         cy >= yShown - TOP_TOLERANCE &&
@@ -145,10 +148,10 @@ export class WindowManager {
             if (!this._taskbarVisible && !win.isDestroyed()) {
               win.hide()
             }
-          }, 260)
+          }, 150)
         }
       }
-    }, 16) // ~60 fps poll — smooth without being wasteful
+    }, 16) // ~60 fps poll
   }
 
   async createIslandWindow(): Promise<BrowserWindow> {
@@ -280,35 +283,71 @@ export class WindowManager {
         preload: join(__dirname, '../preload/launchpad.js'),
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        sandbox: false,
+        backgroundThrottling: false
       }
     })
     win.setAlwaysOnTop(true, 'screen-saver')
+    // Keep the window permanently shown at opacity 0 + mouse passthrough so
+    // Windows DWM never plays show/hide transitions or re-creates the surface.
+    win.setOpacity(0)
+    win.setIgnoreMouseEvents(true)
+    win.showInactive()
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
       win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/launchpad/index.html`)
     } else {
       win.loadFile(join(__dirname, '../renderer/launchpad/index.html'))
     }
-    win.on('blur', () => win.hide())
-    win.on('closed', () => { this.windows.launchpad = null })
+    win.on('blur', () => {
+      if (this._launchpadVisible) {
+        this._launchpadLastBlurAt = Date.now()
+        this.closeLaunchpad()
+      }
+    })
+    win.on('closed', () => {
+      this._launchpadVisible = false
+      this.windows.launchpad = null
+    })
     this.windows.launchpad = win
     return win
   }
 
   async toggleLaunchpad(): Promise<void> {
     const win = await this.createLaunchpadWindow()
-    if (win.isVisible()) {
-      win.hide()
-    } else {
-      win.show()
-      win.focus()
-      win.webContents.send('launchpad:opened')
+    if (this._launchpadVisible) {
+      this.closeLaunchpad()
+      return
     }
+    // If Launchpad just hid on blur because user clicked the taskbar button,
+    // treat that click as closing it rather than immediately re-opening.
+    if (Date.now() - this._launchpadLastBlurAt < 250) {
+      return
+    }
+    if (win.webContents.isLoading()) {
+      await new Promise<void>(resolve => win.webContents.once('did-finish-load', () => resolve()))
+    }
+    // Hide taskbar immediately so it doesn't linger on top of Launchpad
+    const taskbar = this.windows.taskbar
+    if (taskbar && !taskbar.isDestroyed() && this._taskbarVisible) {
+      this._taskbarVisible = false
+      taskbar.setIgnoreMouseEvents(true)
+      taskbar.webContents.send('taskbar:visibility', false)
+      taskbar.hide()
+    }
+    this._launchpadVisible = true
+    win.setIgnoreMouseEvents(false)
+    win.setOpacity(1)
+    win.focus()
+    win.webContents.send('launchpad:opened')
   }
 
   closeLaunchpad(): void {
-    if (this.windows.launchpad && !this.windows.launchpad.isDestroyed()) {
-      this.windows.launchpad.hide()
+    const win = this.windows.launchpad
+    if (win && !win.isDestroyed() && this._launchpadVisible) {
+      this._launchpadVisible = false
+      win.setOpacity(0)
+      win.setIgnoreMouseEvents(true)
+      win.webContents.send('launchpad:closed')
     }
   }
 

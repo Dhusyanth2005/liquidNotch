@@ -20,6 +20,12 @@ interface IslandConfig {
   animationSpeed: 'slow' | 'normal' | 'fast'
 }
 
+export interface PinnedAppMeta {
+  name: string
+  appId: string
+  icon: string
+}
+
 interface AppConfig {
   taskbar: TaskbarConfig
   island: IslandConfig
@@ -27,6 +33,7 @@ interface AppConfig {
   launchAtStartup: boolean
   theme: 'dark' | 'light' | 'auto'
   pinnedApps: string[]   // array of lowercase exe basenames e.g. ["chrome", "code"]
+  pinnedAppMeta: Record<string, PinnedAppMeta>
 }
 
 const defaults: AppConfig = {
@@ -51,7 +58,8 @@ const defaults: AppConfig = {
   hideWindowsTaskbar: true,
   launchAtStartup: false,
   theme: 'dark',
-  pinnedApps: []
+  pinnedApps: [],
+  pinnedAppMeta: {}
 }
 
 export class ConfigManager {

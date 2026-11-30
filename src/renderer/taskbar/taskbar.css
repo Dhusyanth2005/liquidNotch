@@ -79,8 +79,7 @@ html, body, #root {
 }
 
 .app-icon-pinned-only .app-icon-btn {
-  opacity: 0.45;
-  filter: grayscale(0.3);
+  opacity: 0.92;
 }
 
 .app-icon-btn {

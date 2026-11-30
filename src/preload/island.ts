@@ -17,9 +17,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getPowerMode: ()              => ipcRenderer.invoke('power:get'),
   setPowerMode: (m: string)     => ipcRenderer.invoke('power:set', m),
 
-  // Battery + Wi-Fi
-  getBattery:    () => ipcRenderer.invoke('battery:status'),
-  getWifiStatus: () => ipcRenderer.invoke('wifi:status'),
+  // Battery + Wi-Fi + Bluetooth + System
+  getBattery:          ()                  => ipcRenderer.invoke('battery:status'),
+  getWifiStatus:       ()                  => ipcRenderer.invoke('wifi:status'),
+  getBluetoothStatus:  ()                  => ipcRenderer.invoke('bluetooth:status'),
+  setBluetoothEnabled: (enabled: boolean)  => ipcRenderer.invoke('bluetooth:set', enabled),
+  getSystemStats:      ()                  => ipcRenderer.invoke('system:stats'),
+  readClipboard:       ()                  => ipcRenderer.invoke('clipboard:read'),
+  writeClipboard:      (t: string)         => ipcRenderer.invoke('clipboard:write', t),
 
   // Window
   resizeIsland:   (w: number, h: number) => ipcRenderer.invoke('island:resize', w, h),

@@ -22,40 +22,22 @@ html, body, #root {
   -webkit-font-smoothing: antialiased;
 }
 
-/* ───────── Backdrop: neutral frosted glass with fine grain ───────── */
+/* ───────── Backdrop: flicker-free dark translucent glass ───────── */
 .lp-backdrop {
   position: relative;
   width: 100%;
   height: 100%;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0) 40%),
-    var(--glass-bg);
-  backdrop-filter: blur(60px) saturate(100%) brightness(0.95);
-  -webkit-backdrop-filter: blur(60px) saturate(100%) brightness(0.95);
+    radial-gradient(ellipse 80% 50% at 50% 0%, rgba(120, 150, 220, 0.14), transparent 70%),
+    radial-gradient(ellipse 60% 45% at 50% 100%, rgba(80, 110, 180, 0.08), transparent 70%),
+    rgba(16, 18, 24, 0.88);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 36px 72px 32px;
-  animation: lp-fade-in 0.28s ease-out;
-}
-
-/* fine frosted-glass grain (neutral, no color) */
-.lp-backdrop::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.16;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-}
-
-@keyframes lp-fade-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
 }
 
 /* ───────── Search ───────── */
@@ -182,26 +164,10 @@ html, body, #root {
   padding: 12px 6px 10px;
   border-radius: 18px;
   outline: none;
-  opacity: 0;
-  animation: lp-item-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  transition: background 0.2s ease,
-              border-color 0.2s ease,
-              transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-              box-shadow 0.2s ease;
-}
-
-/* staggered entrance */
-.lp-app-item:nth-child(7n+1) { animation-delay: 0.00s; }
-.lp-app-item:nth-child(7n+2) { animation-delay: 0.02s; }
-.lp-app-item:nth-child(7n+3) { animation-delay: 0.04s; }
-.lp-app-item:nth-child(7n+4) { animation-delay: 0.06s; }
-.lp-app-item:nth-child(7n+5) { animation-delay: 0.08s; }
-.lp-app-item:nth-child(7n+6) { animation-delay: 0.10s; }
-.lp-app-item:nth-child(7n+7) { animation-delay: 0.12s; }
-
-@keyframes lp-item-in {
-  from { opacity: 0; transform: translateY(10px) scale(0.96); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
+  transition: background 0.16s ease,
+              border-color 0.16s ease,
+              transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.16s ease;
 }
 
 .lp-app-item:hover,
@@ -318,6 +284,63 @@ html, body, #root {
 .lp-dot.active {
   width: 20px;
   background: #fff;
+}
+
+/* ───────── Right-click Context Menu ───────── */
+.lp-ctx-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 190px;
+  padding: 6px;
+  background: rgba(30, 32, 38, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.lp-ctx-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.45);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 6px 10px 4px;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-ctx-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.09);
+  margin: 4px 0;
+}
+
+.lp-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.lp-ctx-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.lp-ctx-item span {
+  font-size: 14px;
+  flex-shrink: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

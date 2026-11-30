@@ -4,7 +4,7 @@
  */
 
 import { spawn, spawnSync } from 'child_process'
-import { app as electronApp } from 'electron'
+import { app as electronApp, net } from 'electron'
 import { writeFileSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -47,6 +47,206 @@ function runPSSync(script: string, timeoutMs = 6_000): string {
 // ─── Electron icon cache ──────────────────────────────────────────────────────
 
 const _iconCache = new Map<string, string>()
+const _albumArtCache = new Map<string, { art: string | null; ts: number }>()
+
+function cleanMusicQuery(s: string): string {
+  return s
+    .replace(/^[▶⏸⏹♫♪\s]+/, '')
+    .replace(/\s*[\(\[](?:feat\.?|ft\.?|official\s*video|official\s*audio|lyric\s*video|lyrics|audio|hd|4k|flac|mp3|remaster(?:ed)?[^\)\]]*)[\)\]]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+async function fetchJson(url: string, headers?: Record<string, string>): Promise<any | null> {
+  try {
+    const fn = net?.fetch ? net.fetch.bind(net) : fetch
+    const res = await fn(url, { headers, signal: AbortSignal.timeout(4500) })
+    if (!res.ok) return null
+    return await res.json()
+  } catch { return null }
+}
+
+async function downloadAsBase64(url: string): Promise<string | null> {
+  try {
+    const fn = net?.fetch ? net.fetch.bind(net) : fetch
+    const res = await fn(url, { signal: AbortSignal.timeout(4500) })
+    if (!res.ok) return null
+    const buf = Buffer.from(await res.arrayBuffer())
+    return buf.length > 0 ? buf.toString('base64') : null
+  } catch { return null }
+}
+
+async function tryItunesArt(query: string, country = ''): Promise<string | null> {
+  if (!query) return null
+  const cParam = country ? `&country=${country}` : ''
+  const data = await fetchJson(`https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=5${cParam}`)
+  const results: any[] = Array.isArray(data?.results) ? data.results : []
+  for (const r of results) {
+    if (r?.artworkUrl100) {
+      const b64 = await downloadAsBase64(String(r.artworkUrl100).replace('100x100bb', '300x300bb'))
+      if (b64) return b64
+    }
+  }
+  return null
+}
+
+async function tryDeezerArt(query: string): Promise<string | null> {
+  if (!query) return null
+  const data = await fetchJson(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`)
+  const items: any[] = Array.isArray(data?.data) ? data.data : []
+  for (const item of items) {
+    const url: string | undefined = item?.album?.cover_big || item?.album?.cover_medium || item?.album?.cover
+    if (url) {
+      const b64 = await downloadAsBase64(url)
+      if (b64) return b64
+    }
+  }
+  return null
+}
+
+async function tryMusicBrainzArt(title: string, artist: string): Promise<string | null> {
+  if (!title) return null
+  const q = artist ? `recording:"${title}" AND artist:"${artist}"` : `recording:"${title}"`
+  const data = await fetchJson(
+    `https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(q)}&fmt=json&limit=4`,
+    { 'User-Agent': 'LiquidNotch/1.0 (https://github.com/Dhusyanth2005/liquidNotch)' }
+  )
+  const recs: any[] = Array.isArray(data?.recordings) ? data.recordings : []
+  for (const rec of recs) {
+    const releases: any[] = Array.isArray(rec?.releases) ? rec.releases : []
+    for (const rel of releases) {
+      if (!rel?.id) continue
+      const b64 = await downloadAsBase64(`https://coverartarchive.org/release/${rel.id}/front-250`)
+      if (b64) return b64
+    }
+  }
+  return null
+}
+
+function parseDurationSec(txt: string): number {
+  const parts = txt.split(':').map(Number)
+  if (parts.some(isNaN)) return 0
+  if (parts.length === 2) return parts[0] * 60 + parts[1]
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
+  return 0
+}
+
+async function tryYouTubeArt(title: string, artist: string): Promise<string | null> {
+  if (!title) return null
+  try {
+    const query = `${title} ${artist} audio`.trim()
+    const fn = net?.fetch ? net.fetch.bind(net) : fetch
+    const res = await fn(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      signal: AbortSignal.timeout(5000)
+    })
+    if (!res.ok) return null
+    const html = await res.text()
+    const marker = 'var ytInitialData = '
+    const start = html.indexOf(marker)
+    if (start < 0) return null
+    const end = html.indexOf(';</script>', start)
+    if (end < 0) return null
+    const json = JSON.parse(html.slice(start + marker.length, end))
+
+    const contents: any[] =
+      json?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents ?? []
+    const videos: any[] = []
+    for (const sec of contents) {
+      for (const item of sec?.itemSectionRenderer?.contents ?? []) {
+        if (item?.videoRenderer?.videoId) videos.push(item.videoRenderer)
+      }
+    }
+    if (videos.length === 0) return null
+
+    const titleWords  = title.toLowerCase().split(/\s+/).filter(w => w.length > 1)
+    const artistWords = artist.toLowerCase().split(/\s+/).filter(w => w.length > 1)
+    const junkWords   = ['reaction', 'cover', 'karaoke', 'remix', 'slowed', 'reverb', '8d', 'tutorial', 'guitar', 'piano', 'live']
+    const qLower      = `${title} ${artist}`.toLowerCase()
+
+    let bestId: string | null = null
+    let bestScore = -Infinity
+
+    for (const v of videos.slice(0, 10)) {
+      const vTitle   = (v.title?.runs?.map((r: any) => r.text).join('') ?? '').toLowerCase()
+      const channel  = (v.ownerText?.runs?.map((r: any) => r.text).join('') ?? '').toLowerCase()
+      const durSec   = parseDurationSec(v.lengthText?.simpleText ?? '')
+
+      let titleHits = 0
+      for (const w of titleWords) { if (vTitle.includes(w)) titleHits++ }
+      if (titleWords.length > 0 && titleHits < Math.ceil(titleWords.length * 0.5)) continue
+
+      let score = titleHits * 4
+      for (const w of artistWords) {
+        if (vTitle.includes(w) || channel.includes(w)) score += 3
+      }
+      if (channel.endsWith('- topic') || channel.includes('vevo')) score += 6
+      if (vTitle.includes('official audio') || vTitle.includes('audio')) score += 3
+      for (const j of junkWords) {
+        if (!qLower.includes(j) && vTitle.includes(j)) score -= 6
+      }
+      if (durSec > 0 && (durSec < 45 || durSec > 720)) score -= 8
+
+      if (score > bestScore) {
+        bestScore = score
+        bestId = v.videoId
+      }
+    }
+
+    if (!bestId || bestScore < 4) return null
+    return await downloadAsBase64(`https://i.ytimg.com/vi/${bestId}/mqdefault.jpg`)
+  } catch { return null }
+}
+
+async function fetchAlbumArtFallback(title: string, artist: string, album = ''): Promise<string | null> {
+  const key = `${title}::${artist}`.toLowerCase()
+  const cached = _albumArtCache.get(key)
+  if (cached) {
+    if (cached.art) return cached.art
+    if (Date.now() - cached.ts < 30_000) return null
+  }
+
+  const cTitle  = cleanMusicQuery(title)
+  const cArtist = artist.toLowerCase() === 'feishin' ? '' : cleanMusicQuery(artist)
+  const firstArtist = cArtist.split(/[,;&\/]/)[0]?.trim() ?? ''
+  const cAlbum  = cleanMusicQuery(album)
+
+  const queries = Array.from(new Set([
+    `${cTitle} ${cArtist}`.trim(),
+    firstArtist && firstArtist !== cArtist ? `${cTitle} ${firstArtist}`.trim() : '',
+    cAlbum && firstArtist ? `${cAlbum} ${firstArtist}`.trim() : '',
+    cTitle,
+  ].filter(Boolean)))
+
+  let art: string | null = null
+  for (const q of queries) {
+    art = await tryItunesArt(q)
+    if (art) break
+  }
+  if (!art) {
+    for (const q of queries) {
+      art = await tryItunesArt(q, 'in')
+      if (art) break
+    }
+  }
+  if (!art) {
+    for (const q of queries) {
+      art = await tryDeezerArt(q)
+      if (art) break
+    }
+  }
+  if (!art && cTitle) {
+    art = await tryMusicBrainzArt(cTitle, firstArtist)
+  }
+  if (!art && cTitle) {
+    art = await tryYouTubeArt(cTitle, firstArtist)
+  }
+
+  console.log(`[Media] art lookup "${cTitle}" / "${cArtist}" -> ${art ? `OK (${art.length} chars)` : 'MISS'}`)
+  if (_albumArtCache.size > 60) _albumArtCache.clear()
+  _albumArtCache.set(key, { art, ts: Date.now() })
+  return art
+}
 
 async function getElectronIcon(exePath: string): Promise<string> {
   if (!exePath || !exePath.includes('\\')) return ''
@@ -75,7 +275,7 @@ function tryAddon(): any {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface AppInfo { pid: number; hwnd: number; title: string; exe: string; icon: string }
-export interface InstalledApp { name: string; appId: string; icon: string }
+export interface InstalledApp { name: string; appId: string; exe: string; icon: string }
 export interface MediaInfo { title: string; artist: string; album: string; albumArt: string | null; isPlaying: boolean; duration: number; position: number }
 export interface BatteryInfo { percentage: number; isCharging: boolean; timeRemaining: number }
 export interface WifiInfo { connected: boolean; ssid: string; signalStrength: number; enabled: boolean }
@@ -441,6 +641,7 @@ if($pid -gt 0){
     const script = `
 Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
 [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+[Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType=WindowsRuntime] | Out-Null
 $asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
     $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
@@ -449,33 +650,133 @@ function WinRTAwait($op, $T) {
     $t = $asTaskM.MakeGenericMethod($T).Invoke($null, @($op))
     $t.Wait(8000) | Out-Null; return $t.Result
 }
+function Read-Thumb($props) {
+    try {
+        if (-not $props.Thumbnail) { return '' }
+        $st = WinRTAwait ($props.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
+        if (-not $st) { return '' }
+        $ns = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($st.GetInputStreamAt(0))
+        $ms = New-Object System.IO.MemoryStream
+        $ns.CopyTo($ms)
+        $b64 = if ($ms.Length -gt 0) { [Convert]::ToBase64String($ms.ToArray()) } else { '' }
+        $ms.Dispose(); $ns.Dispose(); $st.Dispose()
+        return $b64
+    } catch { return '' }
+}
 try {
-    $mgr  = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-    $sess = $mgr.GetCurrentSession()
-    if (-not $sess) { Write-Output 'NULL'; exit }
-    $props = WinRTAwait ($sess.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
-    $pb   = $sess.GetPlaybackInfo()
-    $playing = $pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing
-    $title  = if ($props.Title)      { $props.Title }      else { '' }
-    $artist = if ($props.Artist)     { $props.Artist }     else { '' }
-    $album  = if ($props.AlbumTitle) { $props.AlbumTitle } else { '' }
-    if ($title -eq '') { Write-Output 'NULL'; exit }
-    Write-Output ($title + '~~SEP~~' + $artist + '~~SEP~~' + $album + '~~SEP~~' + $playing)
+    $mgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+    $sessions = @($mgr.GetSessions())
+    $curr = $mgr.GetCurrentSession()
+    if ($curr) { $sessions = @($curr) + @($sessions | Where-Object { $_.SourceAppUserModelId -ne $curr.SourceAppUserModelId }) }
+
+    $best = $null
+    $bestSession = $null
+    $bestProps = $null
+    foreach ($s in $sessions) {
+        if (-not $s) { continue }
+        try {
+            $pb = $s.GetPlaybackInfo()
+            $isPlay = $pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing
+            $props = WinRTAwait ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+            $t = if ($props.Title) { $props.Title.Trim() } else { '' }
+            if (-not $t) { continue }
+            $a = if ($props.Artist) { $props.Artist.Trim() } else { '' }
+            $al = if ($props.AlbumTitle) { $props.AlbumTitle.Trim() } else { '' }
+            if ($isPlay) {
+                $best = @{ t = $t; a = $a; al = $al; p = $true }
+                $bestSession = $s
+                $bestProps = $props
+                break
+            }
+            if (-not $best) {
+                $best = @{ t = $t; a = $a; al = $al; p = $false }
+                $bestSession = $s
+                $bestProps = $props
+            }
+        } catch {}
+    }
+
+    $dur = 0; $pos = 0; $art = ''
+    if ($best -and $bestSession) {
+        try {
+            $tl = $bestSession.GetTimelineProperties()
+            if ($tl) {
+                $dur = [Math]::Max(0, [int]$tl.EndTime.TotalSeconds)
+                $rawPos = $tl.Position.TotalSeconds
+                if ($best.p -and $tl.LastUpdatedTime.Year -gt 2000 -and $dur -gt 0) {
+                    $elapsed = ([DateTimeOffset]::Now - $tl.LastUpdatedTime).TotalSeconds
+                    if ($elapsed -gt 0 -and $elapsed -lt 3600) {
+                        $rawPos = [Math]::Min($dur, $rawPos + $elapsed)
+                    }
+                }
+                $pos = [Math]::Max(0, [int]$rawPos)
+            }
+        } catch {}
+        if ($bestProps) { $art = Read-Thumb $bestProps }
+    }
+
+    # Fallback: if no SMTC session is actively playing, check Feishin window title
+    if (-not $best -or -not $best.p) {
+        $fp = Get-Process -Name 'Feishin' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -and $_.MainWindowTitle.Trim() -ne 'Feishin' } | Select-Object -First 1
+        if ($fp) {
+            $wt = $fp.MainWindowTitle.Trim() -replace '^[▶⏸⏹♫♪\s]+', ''
+            $wt = $wt -replace '^\(\d+\s*/\s*\d+\)\s*', ''
+            $wt = $wt -replace '\s*[-–—]\s*Feishin\s*$', ''
+            if ($wt -and $wt -ne 'Feishin') {
+                $parts = $wt -split '\s+[-–—]\s+', 2
+                $ft = $parts[0].Trim()
+                $fa = if ($parts.Count -gt 1) { $parts[1].Trim() } else { '' }
+                $best = @{ t = $ft; a = $fa; al = ''; p = $true }
+                $dur = 0; $pos = 0; $art = ''
+            }
+        }
+    }
+
+    if (-not $best) { Write-Output 'NULL'; exit }
+    Write-Output ($best.t + '~~SEP~~' + $best.a + '~~SEP~~' + $best.al + '~~SEP~~' + $best.p + '~~SEP~~' + $dur + '~~SEP~~' + $pos + '~~SEP~~' + $art)
 } catch { Write-Output 'NULL' }
 `
     const out = await runPS(script, 12_000)
     if (!out || out === 'NULL') return null
     const parts = out.split(sep)
-    const title = parts[0]?.trim() ?? ''
+    let title = (parts[0]?.trim() ?? '')
+      .replace(/^[▶⏸⏹♫♪\s]+/, '')
+      .replace(/^\(\d+\s*\/\s*\d+\)\s*/, '')
+      .replace(/\s*[-–—]\s*Feishin\s*$/i, '')
+      .trim()
     if (!title) return null
+    let artist = (parts[1]?.trim() ?? '')
+      .replace(/\s*[-–—]\s*Feishin\s*$/i, '')
+      .trim()
+    if (!artist) {
+      const m = title.match(/^(.+?)\s+[-–—]\s+(.+)$/)
+      if (m) {
+        title = m[1].trim()
+        artist = m[2].trim()
+      }
+    }
+    const album = parts[2]?.trim() ?? ''
+    const isPlaying = parts[3]?.trim() === 'True'
+    const duration = parseInt(parts[4] ?? '0', 10) || 0
+    const position = parseInt(parts[5] ?? '0', 10) || 0
+    let albumArt: string | null = parts[6]?.replace(/\s+/g, '') || null
+
+    if (albumArt) {
+      const key = `${title}::${artist}`.toLowerCase()
+      if (_albumArtCache.size > 60) _albumArtCache.clear()
+      _albumArtCache.set(key, { art: albumArt, ts: Date.now() })
+    } else {
+      albumArt = await fetchAlbumArtFallback(title, artist, album)
+    }
+
     return {
       title,
-      artist: parts[1]?.trim() ?? '',
-      album: parts[2]?.trim() ?? '',
-      albumArt: null,
-      isPlaying: parts[3]?.trim() === 'True',
-      duration: 0,
-      position: 0
+      artist,
+      album,
+      albumArt,
+      isPlaying,
+      duration,
+      position
     }
   },
 
@@ -750,9 +1051,12 @@ ConvertTo-Json -InputObject @($list) -Compress -Depth 2
     const apps = await Promise.all(raw.map(async (a): Promise<InstalledApp> => {
       const name  = a.name  ? Buffer.from(String(a.name),  'base64').toString('utf8') : ''
       const appId = a.appId ? Buffer.from(String(a.appId), 'base64').toString('utf8') : ''
-      const exe   = a.exe   ? Buffer.from(String(a.exe),   'base64').toString('utf8') : ''
-      const icon  = a.icon  ? String(a.icon) : (exe ? await getElectronIcon(exe) : '')
-      return { name, appId, icon }
+      const exePath = a.exe ? Buffer.from(String(a.exe),   'base64').toString('utf8') : ''
+      const exeBase = exePath
+        ? (exePath.split(/[\\/]/).pop() ?? '').replace(/\.exe$/i, '').toLowerCase()
+        : name.toLowerCase().replace(/[^a-z0-9]/g, '')
+      const icon  = a.icon  ? String(a.icon) : (exePath ? await getElectronIcon(exePath) : '')
+      return { name, appId, exe: exeBase, icon }
     }))
 
     _installedAppsCache = apps.filter(a => a.name && a.appId)

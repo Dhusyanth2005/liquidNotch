@@ -8,12 +8,20 @@ export interface AppInfo {
   title: string
   exe: string
   icon: string        // base64 PNG from Win32
+  appId?: string      // Launchpad AppID for launching when not running
   isPinned?: boolean  // merged in renderer
+}
+
+interface PinnedMeta {
+  name: string
+  appId: string
+  icon: string
 }
 
 export const Taskbar: React.FC = () => {
   const [runningApps, setRunningApps] = useState<AppInfo[]>([])
   const [pinnedExes, setPinnedExes] = useState<string[]>([])
+  const [pinnedMeta, setPinnedMeta] = useState<Record<string, PinnedMeta>>({})
   const [binIcon, setBinIcon] = useState('')
   const [visible, setVisible] = useState(false)
   const [time, setTime] = useState('')
@@ -27,22 +35,51 @@ export const Taskbar: React.FC = () => {
     return () => clearInterval(id)
   }, [])
 
-  // ── Load pinned list & Recycle Bin icon once ───────────────────────────
+  // ── Load pinned list, metadata & Recycle Bin icon once ─────────────────
   useEffect(() => {
     api?.getPinned?.().then((p: string[]) => setPinnedExes(p ?? []))
+    api?.getPinnedMeta?.().then((m: Record<string, PinnedMeta>) => setPinnedMeta(m ?? {}))
     api?.getRecycleBinIcon?.().then((b64: string) => { if (b64) setBinIcon(b64) })
   }, [api])
 
   // ── Merge helper (stable ref-based) ──────────────────────────────────
-  const mergeApps = useCallback((raw: AppInfo[], pinned: string[]) => {
+  const mergeApps = useCallback((raw: AppInfo[], pinned: string[], meta: Record<string, PinnedMeta>) => {
     const seen = new Map<string, AppInfo>()
+    const matchedPinned = new Set<string>()
+
     for (const app of raw) {
-      const key = exeBase(app.exe) || `hwnd_${app.hwnd}`
-      if (!seen.has(key)) seen.set(key, { ...app, isPinned: pinned.includes(key) })
+      let key = exeBase(app.exe) || `hwnd_${app.hwnd}`
+      // Match against pinned keys directly or via UWP app name
+      if (!pinned.includes(key)) {
+        const tLow = (app.title || '').toLowerCase()
+        const found = pinned.find(pk => {
+          const m = meta[pk]
+          return m?.name && tLow.includes(m.name.toLowerCase())
+        })
+        if (found) key = found
+      }
+      if (pinned.includes(key)) matchedPinned.add(key)
+      if (!seen.has(key)) {
+        seen.set(key, {
+          ...app,
+          icon: app.icon || meta[key]?.icon || '',
+          appId: meta[key]?.appId,
+          isPinned: pinned.includes(key)
+        })
+      }
     }
     for (const exeKey of pinned) {
-      if (!seen.has(exeKey)) {
-        seen.set(exeKey, { pid: 0, hwnd: 0, title: exeKey, exe: exeKey, icon: '', isPinned: true })
+      if (!seen.has(exeKey) && !matchedPinned.has(exeKey)) {
+        const m = meta[exeKey]
+        seen.set(exeKey, {
+          pid: 0,
+          hwnd: 0,
+          title: m?.name || exeKey,
+          exe: exeKey,
+          icon: m?.icon || '',
+          appId: m?.appId,
+          isPinned: true
+        })
       }
     }
     return [...seen.values()].sort((a, b) => {
@@ -52,28 +89,34 @@ export const Taskbar: React.FC = () => {
     })
   }, [])
 
-  // Keep ref so push handler always sees current pinnedExes without re-registering
+  // Keep refs so push handler always sees current pinnedExes & pinnedMeta
   const pinnedExesRef = useRef<string[]>(pinnedExes)
+  const pinnedMetaRef = useRef<Record<string, PinnedMeta>>(pinnedMeta)
   useEffect(() => { pinnedExesRef.current = pinnedExes }, [pinnedExes])
+  useEffect(() => { pinnedMetaRef.current = pinnedMeta }, [pinnedMeta])
 
   // Initial fetch
   useEffect(() => {
     if (!api?.getApps) return
     api.getApps().then((apps: AppInfo[]) => {
-      setRunningApps(mergeApps(apps, pinnedExesRef.current))
+      setRunningApps(apps)
     })
-  }, [api, mergeApps])
+  }, [api])
 
-  // Register push handlers ONCE — ref keeps it current
+  // Register push handlers ONCE — refs keep them current
   useEffect(() => {
     if (!api) return
     api.onAppsUpdate?.((apps: AppInfo[]) => {
-      setRunningApps(mergeApps(apps, pinnedExesRef.current))
+      setRunningApps(apps)
+    })
+    api.onPinnedUpdate?.((data: { keys: string[]; meta: Record<string, PinnedMeta> }) => {
+      if (Array.isArray(data?.keys)) setPinnedExes(data.keys)
+      if (data?.meta) setPinnedMeta(data.meta)
     })
     api.onVisibilityChange?.((v: boolean) => {
       setVisible(v)
     })
-  }, [api, mergeApps])
+  }, [api])
 
   // ── Pin / Unpin ────────────────────────────────────────────────────────
   const handlePin = useCallback(async (exe: string) => {
@@ -89,21 +132,25 @@ export const Taskbar: React.FC = () => {
   }, [api])
 
   // ── Launch / focus ─────────────────────────────────────────────────────
-  const handleLaunch = useCallback((hwnd: number) => {
-    if (hwnd > 0) api?.launchApp?.(hwnd)
+  const handleLaunch = useCallback((app: AppInfo) => {
+    if (app.hwnd > 0) api?.launchApp?.(app.hwnd)
+    else if (app.appId) api?.launchInstalledApp?.(app.appId)
   }, [api])
 
   // Merge running + pinned for display
-  const displayApps = mergeApps(runningApps.length > 0 ? runningApps : [], pinnedExes)
+  const displayApps = useMemo(
+    () => mergeApps(runningApps, pinnedExes, pinnedMeta),
+    [runningApps, pinnedExes, pinnedMeta, mergeApps]
+  )
   const isRunning = (app: AppInfo) => app.pid > 0
 
   return (
     <div className="taskbar-wrapper">
       <motion.div
         className="taskbar-pill"
-        initial={{ opacity: 0, y: 28, scale: 0.96 }}
-        animate={visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 28, scale: 0.96 }}
-        transition={{ type: 'spring', stiffness: 420, damping: 32, mass: 0.8 }}
+        initial={{ opacity: 0, y: 20, scale: 0.97 }}
+        animate={visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 20, scale: 0.97 }}
+        transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
       >
         {/* App Launcher (2x2 grid icon) */}
         <motion.button
@@ -139,7 +186,7 @@ export const Taskbar: React.FC = () => {
               key={exeBase(app.exe) || app.hwnd}
               app={app}
               running={isRunning(app)}
-              onClick={() => handleLaunch(app.hwnd)}
+              onClick={() => handleLaunch(app)}
               onPin={() => handlePin(app.exe)}
               onUnpin={() => handleUnpin(app.exe)}
             />
