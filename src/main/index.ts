@@ -1,0 +1,88 @@
+import { app, BrowserWindow, Tray } from 'electron'
+import { join } from 'path'
+import { electronApp, optimizer } from '@electron-toolkit/utils'
+import { WindowManager } from './windowManager'
+import { setupIpcHandlers } from './ipcHandlers'
+import { ConfigManager } from './configManager'
+import { setupTray } from './tray'
+import { native } from './nativeBridge'
+import { spawnSync } from 'child_process'
+
+let windowManager: WindowManager
+let tray: Tray | null = null
+let keepHiddenTimer: ReturnType<typeof setInterval> | null = null
+
+// ── Restore taskbar on ANY exit path ─────────────────────────────────────────
+// Called synchronously so it runs even on SIGTERM / force-kill
+function restoreTaskbar(): void {
+  try {
+    if (keepHiddenTimer) clearInterval(keepHiddenTimer)
+    // Synchronous PS: show Shell_TrayWnd and all Shell_SecondaryTrayWnd
+    spawnSync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-Command',
+      `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class TBRestore {
+    [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c,string w);
+    [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr p,IntPtr a,string c,string w);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int n);
+}
+'@ -IgnoreWarnings 2>$null
+function Show-Tray($h){if($h -ne [IntPtr]::Zero){[TBRestore]::ShowWindow($h,1)|Out-Null}}
+Show-Tray([TBRestore]::FindWindow("Shell_TrayWnd",$null))
+$h=[TBRestore]::FindWindow("Shell_SecondaryTrayWnd",$null)
+while($h -ne [IntPtr]::Zero){Show-Tray($h);$h=[TBRestore]::FindWindowEx([IntPtr]::Zero,$h,"Shell_SecondaryTrayWnd",$null)}
+`
+    ], { windowsHide: true, timeout: 5000 })
+  } catch { /* best-effort */ }
+}
+
+// Hook every exit path
+process.on('exit',    restoreTaskbar)
+process.on('SIGINT',  () => { restoreTaskbar(); process.exit(0) })
+process.on('SIGTERM', () => { restoreTaskbar(); process.exit(0) })
+process.on('uncaughtException', (err) => {
+  console.error('[LiquidNotch] uncaughtException:', err)
+  restoreTaskbar()
+  process.exit(1)
+})
+
+app.whenReady().then(async () => {
+  electronApp.setAppUserModelId('com.liquidnotch.app')
+
+  app.on('browser-window-created', (_, window) => {
+    optimizer.watchWindowShortcuts(window)
+  })
+
+  const configManager = new ConfigManager()
+  windowManager = new WindowManager(configManager)
+
+  await windowManager.createAllWindows()
+  setupIpcHandlers(windowManager, configManager)
+  tray = setupTray(windowManager)
+
+  // Hide the native Windows taskbar so only our custom one shows
+  native.hideWindowsTaskbar()
+
+  // Keep re-hiding every 2s — Windows sometimes restores it on its own
+  keepHiddenTimer = setInterval(() => {
+    native.hideWindowsTaskbar()
+  }, 2000)
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      windowManager.createAllWindows()
+    }
+  })
+})
+
+app.on('window-all-closed', () => {
+  // Keep running in background — only quit via tray
+})
+
+app.on('before-quit', () => {
+  restoreTaskbar()
+})

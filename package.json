@@ -1,0 +1,54 @@
+{
+  "name": "liquidnotch",
+  "version": "0.1.0",
+  "description": "iOS/macOS-inspired Liquid Glass desktop experience for Windows 11",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "package": "npm run build && electron-builder",
+    "native:build": "node-pre-gyp build --directory native",
+    "postinstall": "electron-builder install-app-deps"
+  },
+  "keywords": ["electron", "windows", "taskbar", "dynamic-island", "liquid-glass"],
+  "author": "LiquidNotch",
+  "license": "MIT",
+  "dependencies": {
+    "electron-store": "^8.1.0",
+    "framer-motion": "^11.2.10",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "node-addon-api": "^8.1.0"
+  },
+  "devDependencies": {
+    "@electron-toolkit/preload": "^3.0.1",
+    "@electron-toolkit/utils": "^3.0.0",
+    "@types/node": "^20.14.9",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "electron": "^31.1.0",
+    "electron-builder": "^24.13.3",
+    "electron-vite": "^2.3.0",
+    "typescript": "^5.5.3",
+    "vite": "^5.3.3"
+  },
+  "build": {
+    "appId": "com.liquidnotch.app",
+    "productName": "LiquidNotch",
+    "win": {
+      "target": "nsis",
+      "icon": "resources/icons/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "files": [
+      "out/**/*",
+      "resources/**/*",
+      "native/prebuilt/**/*"
+    ]
+  }
+}

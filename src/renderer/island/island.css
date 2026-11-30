@@ -1,0 +1,159 @@
+/* ─── Reset ────────────────────────────────────────────────────────────────── */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body, #root { width:100%; height:100%; background:transparent; overflow:hidden; user-select:none; -webkit-app-region:no-drag; }
+
+.island-root {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  width: 100%;
+  height: 100%;
+}
+
+/* ─── Shared base ──────────────────────────────────────────────────────────── */
+.island-pill,
+.island-panel {
+  background: rgba(10, 10, 12, 0.94);
+  backdrop-filter: blur(40px) saturate(200%);
+  -webkit-backdrop-filter: blur(40px) saturate(200%);
+  border: 1px solid rgba(255,255,255,0.09);
+  color: #fff;
+  font-family: -apple-system, 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.7), 0 2px 8px rgba(0,0,0,0.4);
+  overflow: hidden;
+}
+
+/* ─── Collapsed pill ───────────────────────────────────────────────────────── */
+.island-pill {
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: box-shadow 0.2s;
+}
+.island-pill:hover { box-shadow: 0 10px 36px rgba(0,0,0,0.8), 0 2px 8px rgba(0,0,0,0.4); }
+
+.pill-idle, .pill-media {
+  display: flex; align-items: center; gap: 7px;
+  padding: 0 14px; white-space: nowrap; overflow: hidden;
+  font-size: 12.5px; font-weight: 500;
+}
+.pill-dot { width:7px; height:7px; border-radius:50%; background:rgba(255,255,255,0.3); flex-shrink:0; }
+.pill-dot.playing { background:#30d158; box-shadow:0 0 7px #30d158; animation: glow 2s ease-in-out infinite; }
+@keyframes glow { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.7;transform:scale(.85)} }
+.pill-label  { color:rgba(255,255,255,0.65); font-size:12px; }
+.pill-track  { color:#fff; font-weight:600; max-width:130px; overflow:hidden; text-overflow:ellipsis; }
+.pill-artist { color:rgba(255,255,255,0.5); font-size:11.5px; max-width:90px; overflow:hidden; text-overflow:ellipsis; }
+.pill-sep    { color:rgba(255,255,255,0.3); }
+
+/* ─── Expanded panel ───────────────────────────────────────────────────────── */
+.island-panel { display:flex; flex-direction:column; cursor:default; }
+
+/* Header */
+.panel-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px 0; flex-shrink: 0;
+}
+.panel-tabs {
+  display:flex; gap:3px;
+  background:rgba(255,255,255,0.07); border-radius:10px; padding:3px;
+}
+.tab-btn {
+  background:transparent; border:none; color:rgba(255,255,255,0.45);
+  font-size:12px; font-weight:500; padding:5px 14px; border-radius:8px;
+  cursor:pointer; letter-spacing:.01em;
+  transition: background .15s, color .15s;
+}
+.tab-btn:hover { color:rgba(255,255,255,.8); background:rgba(255,255,255,.08); }
+.tab-btn.tab-active { background:rgba(255,255,255,.15); color:#fff; font-weight:600; }
+
+.close-btn {
+  background:rgba(255,255,255,0.08); border:none; color:rgba(255,255,255,.5);
+  width:24px; height:24px; border-radius:50%; cursor:pointer;
+  display:flex; align-items:center; justify-content:center;
+  transition: background .15s, color .15s;
+}
+.close-btn:hover { background:rgba(255,255,255,.18); color:#fff; }
+
+/* Content */
+.panel-content { flex:1; overflow:hidden; padding:10px 16px 14px; display:flex; flex-direction:column; }
+
+/* ─── Music tab ────────────────────────────────────────────────────────────── */
+.music-tab { display:flex; flex-direction:column; gap:10px; flex:1; }
+.music-top { display:flex; gap:14px; align-items:flex-start; flex:1; }
+
+.album-art { width:76px; height:76px; border-radius:12px; overflow:hidden; flex-shrink:0; background:rgba(255,255,255,.07); position:relative; }
+.album-art img { width:100%; height:100%; object-fit:cover; }
+.album-placeholder { width:100%; height:100%; display:flex; align-items:center; justify-content:center; color:rgba(255,255,255,.25); }
+.album-placeholder svg { width:28px; height:28px; }
+.art-pulse {
+  position:absolute; inset:0; border-radius:12px;
+  box-shadow:0 0 0 2px rgba(48,209,88,.6) inset;
+  animation: art-ring 2s ease-in-out infinite;
+}
+@keyframes art-ring { 0%,100%{opacity:.7} 50%{opacity:.2} }
+
+.track-info { flex:1; display:flex; flex-direction:column; gap:3px; min-width:0; padding-top:4px; }
+.track-title  { font-size:15px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.2; }
+.track-artist { font-size:12.5px; color:rgba(255,255,255,.6); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.track-album  { font-size:11px; color:rgba(255,255,255,.35); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.play-status  { font-size:10px; color:rgba(255,255,255,.3); margin-top:2px; letter-spacing:.03em; }
+.play-status.playing { color:#30d158; }
+
+.progress-bar  { height:3px; background:rgba(255,255,255,.1); border-radius:2px; overflow:hidden; flex-shrink:0; }
+.progress-fill { height:100%; background:linear-gradient(90deg,rgba(255,255,255,.4),rgba(255,255,255,.8)); border-radius:2px; transition:width .5s ease; }
+
+.music-controls { display:flex; align-items:center; justify-content:center; gap:18px; flex-shrink:0; }
+.ctrl-btn {
+  background:rgba(255,255,255,.1); border:none; color:rgba(255,255,255,.85);
+  width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+  cursor:pointer; transition:background .14s, transform .1s;
+}
+.ctrl-btn:hover { background:rgba(255,255,255,.18); }
+.ctrl-btn:active { transform:scale(.9); }
+.ctrl-btn.ctrl-play { background:rgba(255,255,255,.92); color:#111; width:46px; height:46px; }
+.ctrl-btn.ctrl-play:hover { background:#fff; }
+
+.no-media { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; color:rgba(255,255,255,.3); }
+.no-media-icon { width:44px; height:44px; border-radius:50%; background:rgba(255,255,255,.07); display:flex; align-items:center; justify-content:center; }
+.no-media-icon svg { width:20px; height:20px; }
+.no-media span:first-of-type { font-size:13.5px; font-weight:500; }
+.no-media-sub { font-size:11.5px; color:rgba(255,255,255,.2); }
+
+/* ─── Controls tab ─────────────────────────────────────────────────────────── */
+.controls-tab { display:flex; flex-direction:column; gap:11px; padding-top:4px; overflow-y:auto; }
+.ctrl-row { display:flex; align-items:center; gap:10px; }
+.ctrl-row-col { align-items:flex-start; flex-direction:column; gap:7px; }
+.ctrl-label { font-size:11.5px; font-weight:500; color:rgba(255,255,255,.45); width:66px; flex-shrink:0; }
+
+.ctrl-slider-wrap { display:flex; align-items:center; flex:1; gap:10px; }
+.ctrl-slider {
+  flex:1; -webkit-appearance:none; appearance:none;
+  height:4px; border-radius:2px; background:rgba(255,255,255,.14); outline:none; cursor:pointer;
+}
+.ctrl-slider::-webkit-slider-thumb {
+  -webkit-appearance:none; width:14px; height:14px; border-radius:50%;
+  background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.4); cursor:pointer;
+}
+.ctrl-value { font-size:11px; color:rgba(255,255,255,.45); width:38px; text-align:right; flex-shrink:0; }
+
+.ctrl-status { display:flex; align-items:center; gap:7px; font-size:12.5px; color:rgba(255,255,255,.75); }
+.status-dot { width:7px; height:7px; border-radius:50%; background:rgba(255,255,255,.18); flex-shrink:0; }
+.status-dot.on { background:#30d158; box-shadow:0 0 5px #30d158; }
+
+.ctrl-battery-wrap { display:flex; align-items:center; flex:1; gap:10px; }
+.battery-bar  { flex:1; height:4px; background:rgba(255,255,255,.1); border-radius:2px; overflow:hidden; }
+.battery-fill { height:100%; border-radius:2px; transition:width .4s ease; }
+
+/* Power modes */
+.power-modes { display:flex; gap:5px; flex-wrap:wrap; }
+.power-btn {
+  background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.1);
+  color:rgba(255,255,255,.55); font-size:11.5px; font-weight:500;
+  padding:5px 11px; border-radius:8px; cursor:pointer;
+  transition:background .14s, color .14s, border-color .14s;
+  font-family:inherit;
+}
+.power-btn:hover { background:rgba(255,255,255,.14); color:rgba(255,255,255,.85); }
+.power-btn.power-active {
+  background:rgba(255,255,255,.18); color:#fff; border-color:rgba(255,255,255,.25); font-weight:600;
+}
