@@ -23,8 +23,8 @@ type Tab =
 
 type PowerMode = 'best' | 'performance' | 'balanced' | 'saver'
 
-const PILL_W = 300; const PILL_H = 36
-const EXP_W  = 580; const EXP_H  = 256
+const PILL_W = 220; const PILL_H = 36
+const EXP_W  = 500; const EXP_H  = 256
 
 const ACCENTS = ['#d8b4fe', '#f472b6', '#60a5fa', '#34d399']
 
@@ -291,7 +291,7 @@ export const Island: React.FC = () => {
           height:       expanded ? EXP_H : PILL_H,
           borderRadius: expanded ? 28    : 999,
         }}
-        transition={{ type: 'spring', stiffness: 340, damping: 26, mass: 0.9 }}
+        transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
         style={{ originX: '50%', originY: 0 }}
       >
         {/* ── Collapsed pill content ── */}
@@ -787,7 +787,7 @@ const FocusTimerCard: React.FC<{
 }
 
 const SparkLine: React.FC<{ data: number[]; color: string }> = ({ data, color }) => {
-  const w = 96; const h = 14
+  const w = 78; const h = 14
   const pts = data.map((v, i) => {
     const x = (i / Math.max(1, data.length - 1)) * (w - 4) + 2
     const y = h - 2 - (Math.min(100, Math.max(0, v)) / 100) * (h - 4)

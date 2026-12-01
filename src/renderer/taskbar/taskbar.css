@@ -2,7 +2,7 @@
   --glass-bg: rgba(20, 20, 30, 0.72);
   --glass-border: rgba(255, 255, 255, 0.14);
   --glass-blur: blur(32px) saturate(180%);
-  --glass-shadow: 0 8px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0,0,0,0.3);
+  --glass-shadow: none;
   --glass-radius: 22px;
   --accent: rgba(100, 210, 255, 0.7);
   --indicator: rgba(255,255,255,0.9);

@@ -1,6 +1,7 @@
 import { BrowserWindow, screen } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
+import { native } from './nativeBridge'
 import type { ConfigManager } from './configManager'
 
 export interface WindowRefs {
@@ -24,6 +25,12 @@ export class WindowManager {
   private _taskbarHideTimeout: ReturnType<typeof setTimeout> | null = null
   private _taskbarVisible = false
   private _taskbarHeight = 64
+  private _islandAutoHideTimer: ReturnType<typeof setInterval> | null = null
+  private _stopFgWatch: (() => void) | null = null
+  private _onDesktop = true
+  private _islandVisible = true
+  private _islandW = 220
+  private _islandH = 36
   private _launchpadVisible = false
   private _launchpadLastBlurAt = 0
 
@@ -56,6 +63,7 @@ export class WindowManager {
       width:  taskbarWidth,
       height: taskbarHeight,
       transparent: true,
+      backgroundColor: '#00000000',
       frame: false,
       alwaysOnTop: true,
       skipTaskbar: true,
@@ -72,6 +80,7 @@ export class WindowManager {
     })
 
     win.setIgnoreMouseEvents(false)
+    win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true)
     win.setAlwaysOnTop(true, 'screen-saver')
 
@@ -158,16 +167,21 @@ export class WindowManager {
     const { width: screenWidth } = screen.getPrimaryDisplay().bounds
     const cfg = this.config.get('island')
 
-    const islandWidth  = cfg.width  ?? 300
+    const islandWidth  = cfg.width  ?? 220
     const islandHeight = cfg.height ?? 36
-    const x = Math.round((screenWidth - islandWidth) / 2)
+    // Keep the transparent BrowserWindow permanently at expanded size so
+    // expand/collapse animations run purely on the GPU with zero DWM resize lag.
+    const winW = 520
+    const winH = 276
+    const x = Math.round((screenWidth - winW) / 2)
 
     const win = new BrowserWindow({
       x,
       y: 8,
-      width:  islandWidth,
-      height: islandHeight,
+      width:  winW,
+      height: winH,
       transparent: true,
+      backgroundColor: '#00000000',
       frame: false,
       alwaysOnTop: true,
       skipTaskbar: true,
@@ -182,6 +196,7 @@ export class WindowManager {
     })
 
     win.setIgnoreMouseEvents(false)
+    win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true)
 
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -191,7 +206,77 @@ export class WindowManager {
     }
 
     this.windows.island = win
+    this._islandW = islandWidth
+    this._islandH = islandHeight
+    this._islandVisible = true
+    this._startIslandAutoHide(win)
+
+    win.on('closed', () => {
+      if (this._islandAutoHideTimer) { clearInterval(this._islandAutoHideTimer); this._islandAutoHideTimer = null }
+      if (this._stopFgWatch) { this._stopFgWatch(); this._stopFgWatch = null }
+    })
+
     return win
+  }
+
+  private _startIslandAutoHide(win: BrowserWindow): void {
+    if (this._islandAutoHideTimer) clearInterval(this._islandAutoHideTimer)
+    if (this._stopFgWatch) this._stopFgWatch()
+
+    this._stopFgWatch = native.watchForegroundDesktop((onDesktop) => {
+      this._onDesktop = onDesktop
+    })
+
+    const HIDE_DEBOUNCE = 240
+    let outsideSince = 0
+
+    this._islandAutoHideTimer = setInterval(() => {
+      if (win.isDestroyed()) {
+        clearInterval(this._islandAutoHideTimer!)
+        return
+      }
+
+      const { x: cx, y: cy } = screen.getCursorScreenPoint()
+      const { x: monX, y: monY, width: screenW } = screen.getPrimaryDisplay().bounds
+      const notchX = monX + Math.round((screenW - this._islandW) / 2)
+
+      // Trigger only when cursor moves to the very top edge near the center notch
+      const atTopEdge =
+        cy <= monY + 6 &&
+        cx >= notchX - 20 &&
+        cx <= notchX + this._islandW + 20
+
+      // Cursor is physically inside the active notch bounds (pill or expanded)
+      const inHitbox =
+        cy >= monY + 4 &&
+        cy <= monY + 8 + this._islandH + 12 &&
+        cx >= notchX - 12 &&
+        cx <= notchX + this._islandW + 12
+
+      const overNotch = this._islandVisible && inHitbox
+      const shouldBeVisible = this._onDesktop || atTopEdge || overNotch
+
+      if (shouldBeVisible) {
+        outsideSince = 0
+        if (!this._islandVisible) {
+          this._islandVisible = true
+          win.setAlwaysOnTop(true, 'screen-saver')
+          win.moveTop()
+          win.setOpacity(1)
+        }
+        // Only capture mouse events when cursor is actually over the notch/top trigger;
+        // otherwise pass clicks through the transparent 520x276 canvas!
+        win.setIgnoreMouseEvents(!(inHitbox || atTopEdge))
+      } else {
+        if (outsideSince === 0) outsideSince = Date.now()
+        if (this._islandVisible && Date.now() - outsideSince >= HIDE_DEBOUNCE) {
+          this._islandVisible = false
+          outsideSince = 0
+          win.setOpacity(0)
+          win.setIgnoreMouseEvents(true)
+        }
+      }
+    }, 16)
   }
 
   async createControlsWindow(): Promise<BrowserWindow> {
@@ -362,10 +447,10 @@ export class WindowManager {
   }
 
   resizeIsland(width: number, height: number): void {
-    if (!this.windows.island || this.windows.island.isDestroyed()) return
-    const { width: screenWidth } = screen.getPrimaryDisplay().bounds
-    const x = Math.round((screenWidth - width) / 2)
-    this.windows.island.setBounds({ x, y: 8, width, height }, true)
+    // Only update active hitbox dimensions — BrowserWindow stays at fixed 520x276
+    // so animations never stutter from OS window resizing.
+    this._islandW = width
+    this._islandH = height
   }
 
   get(name: keyof WindowRefs): BrowserWindow | null {

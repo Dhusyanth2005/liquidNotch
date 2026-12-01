@@ -1070,6 +1070,71 @@ ConvertTo-Json -InputObject @($list) -Compress -Depth 2
     })
     child.unref()
   },
+
+  /**
+   * Watches the active foreground window via a single persistent PowerShell process.
+   * Calls onChange(true) when on Desktop (or LiquidNotch itself), onChange(false) when inside an app.
+   */
+  watchForegroundDesktop(onChange: (onDesktop: boolean) => void): () => void {
+    const selfPid = process.pid
+    const script = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class FgWatch {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+}
+'@ -IgnoreWarnings 2>$null
+$sb = New-Object System.Text.StringBuilder 128
+$last = ''
+while ($true) {
+    $h = [FgWatch]::GetForegroundWindow()
+    $state = 'D'
+    if ($h -ne [IntPtr]::Zero) {
+        [uint32]$wpid = 0
+        [FgWatch]::GetWindowThreadProcessId($h, [ref]$wpid) | Out-Null
+        if ($wpid -ne ${selfPid}) {
+            $sb.Clear() | Out-Null
+            [FgWatch]::GetClassName($h, $sb, 128) | Out-Null
+            $cls = $sb.ToString()
+            if ($cls -ne 'Progman' -and $cls -ne 'WorkerW' -and $cls -ne 'Shell_TrayWnd' -and $cls -ne 'Shell_SecondaryTrayWnd') {
+                $state = 'A'
+            }
+        }
+    }
+    if ($state -ne $last) {
+        $last = $state
+        [Console]::Out.WriteLine($state)
+        [Console]::Out.Flush()
+    }
+    Start-Sleep -Milliseconds 180
+}
+`
+    const tmp = join(tmpdir(), `liquidnotch_fg_${Date.now()}.ps1`)
+    writeFileSync(tmp, `\uFEFF${script}`, 'utf8')
+    const child = spawn('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmp],
+      { windowsHide: true }
+    )
+    let buf = ''
+    child.stdout?.on('data', (d: Buffer) => {
+      buf += d.toString('utf8')
+      const lines = buf.split(/\r?\n/)
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const t = line.trim()
+        if (t === 'D') onChange(true)
+        else if (t === 'A') onChange(false)
+      }
+    })
+    return () => {
+      try { child.kill() } catch { }
+      try { unlinkSync(tmp) } catch { }
+    }
+  },
 }
 
 // ── Send a virtual media key (fire-and-forget) ────────────────────────────────

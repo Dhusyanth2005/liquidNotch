@@ -21,9 +21,7 @@ html, body, #root {
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: #fff;
   font-family: -apple-system, 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
-  box-shadow:
-    0 20px 60px rgba(0, 0, 0, 0.85),
-    0 4px 16px rgba(0, 0, 0, 0.65);
+  box-shadow: none;
   overflow: hidden;
   transform-origin: top center;
   will-change: width, height, border-radius;
