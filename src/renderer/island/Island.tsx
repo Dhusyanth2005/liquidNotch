@@ -31,7 +31,8 @@ const ACCENTS = ['#d8b4fe', '#f472b6', '#60a5fa', '#34d399']
 export const Island: React.FC = () => {
   const [expanded,   setExpanded]   = useState(false)
   const [tab,        setTab]        = useState<Tab>('music')
-  const [accentIdx,  setAccentIdx]  = useState(0)
+  const [accentIdx]                 = useState(0)
+  const [ambientBg,  setAmbientBg]  = useState(() => localStorage.getItem('ln_ambient_bg') === '1')
   const [media,      setMedia]      = useState<MediaInfo | null>(null)
 
   // Controls state
@@ -294,6 +295,30 @@ export const Island: React.FC = () => {
         transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
         style={{ originX: '50%', originY: 0 }}
       >
+        {/* ── Dynamic Album-Art Ambient Background (small notch + music tab only) ── */}
+        <AnimatePresence>
+          {ambientBg && media?.albumArt && (!expanded || tab === 'music') && (
+            <motion.div
+              key={`amb-${media.title}`}
+              className="ambient-bg"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.55, ease: 'easeOut' }}
+            >
+              <div
+                className="ambient-layer ambient-layer-1"
+                style={{ backgroundImage: `url(data:image/jpeg;base64,${media.albumArt})` }}
+              />
+              <div
+                className="ambient-layer ambient-layer-2"
+                style={{ backgroundImage: `url(data:image/jpeg;base64,${media.albumArt})` }}
+              />
+              <div className="ambient-scrim" />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* ── Collapsed pill content ── */}
         <AnimatePresence>
           {!expanded && (
@@ -367,8 +392,17 @@ export const Island: React.FC = () => {
                 </div>
                 <div className="tabbar-right">
                   {tab === 'music' && (
-                    <button className="palette-btn" title="Theme accent"
-                      onClick={() => setAccentIdx(i => (i + 1) % ACCENTS.length)}>
+                    <button
+                      className={`palette-btn${ambientBg ? ' active' : ''}`}
+                      title="Album art ambient background"
+                      onClick={() => {
+                        setAmbientBg(prev => {
+                          const next = !prev
+                          localStorage.setItem('ln_ambient_bg', next ? '1' : '0')
+                          return next
+                        })
+                      }}
+                    >
                       <Palette size={14} strokeWidth={1.75} />
                     </button>
                   )}

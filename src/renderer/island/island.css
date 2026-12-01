@@ -26,13 +26,118 @@ html, body, #root {
   transform-origin: top center;
   will-change: width, height, border-radius;
 }
+/* ─── Dynamic Album-Art Ambient Background (Apple Music style) ───────────── */
+.ambient-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: inherit;
+  background: #0c0c10;
+}
+
+/* Layers are just containers for blobs (they paint nothing themselves).
+   Oversized so blurred blob edges never reach the notch border. */
+.ambient-layer {
+  position: absolute;
+  inset: -30%;
+  background-size: 0 0;               /* hide the layer's own sharp image */
+  background-repeat: no-repeat;
+  filter: blur(34px) saturate(2.1) brightness(0.82);
+  will-change: transform;
+  transform: translateZ(0);
+}
+.ambient-layer-1 { opacity: 1; }
+.ambient-layer-2 { opacity: 0.7; mix-blend-mode: screen; }
+
+/* Shared blob style: round, so there are no edges or tile lines */
+.ambient-layer::before,
+.ambient-layer::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  background-image: inherit;          /* same album art */
+  background-repeat: no-repeat;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+/* Blob 1: large base colour, centre-left */
+.ambient-layer-1::before {
+  width: 440px; height: 440px;
+  left: 4%; top: -4%;
+  background-size: 230%;
+  background-position: 30% 35%;
+  animation: blob-1 22s ease-in-out infinite alternate;
+}
+/* Blob 2: top-right accent */
+.ambient-layer-1::after {
+  width: 320px; height: 320px;
+  right: 2%; top: -10%;
+  background-size: 300%;
+  background-position: 80% 20%;
+  animation: blob-2 17s ease-in-out infinite alternate;
+}
+/* Blob 3: bottom-left accent */
+.ambient-layer-2::before {
+  width: 360px; height: 360px;
+  left: -2%; bottom: -14%;
+  background-size: 280%;
+  background-position: 15% 85%;
+  animation: blob-3 26s ease-in-out infinite alternate;
+}
+/* Blob 4: bright highlight, drifting through the middle */
+.ambient-layer-2::after {
+  width: 280px; height: 280px;
+  right: 18%; bottom: -8%;
+  background-size: 340%;
+  background-position: 55% 55%;
+  animation: blob-4 19s ease-in-out infinite alternate;
+}
+
+/* Each blob has its own path, speed and spin so the colours keep mixing */
+@keyframes blob-1 {
+  0%   { transform: translate(0, 0)        rotate(0deg)   scale(1);    }
+  50%  { transform: translate(120px, 40px) rotate(120deg) scale(1.15); }
+  100% { transform: translate(40px, 90px)  rotate(220deg) scale(0.95); }
+}
+@keyframes blob-2 {
+  0%   { transform: translate(0, 0)          rotate(0deg)    scale(1);    }
+  50%  { transform: translate(-140px, 70px)  rotate(-140deg) scale(1.2);  }
+  100% { transform: translate(-60px, 120px)  rotate(-260deg) scale(0.9);  }
+}
+@keyframes blob-3 {
+  0%   { transform: translate(0, 0)         rotate(0deg)   scale(1);    }
+  50%  { transform: translate(160px, -60px) rotate(160deg) scale(1.1);  }
+  100% { transform: translate(60px, -110px) rotate(300deg) scale(1.2);  }
+}
+@keyframes blob-4 {
+  0%   { transform: translate(0, 0)          rotate(0deg)    scale(1);   }
+  50%  { transform: translate(-150px, -50px) rotate(-100deg) scale(1.25);}
+  100% { transform: translate(-70px, -100px) rotate(-210deg) scale(1);   }
+}
+
+/* Gentle darkening so the text and icons stay readable */
+.ambient-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 22% 50%, rgba(12, 12, 16, 0.10), rgba(10, 10, 14, 0.46)),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.22));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-layer::before,
+  .ambient-layer::after { animation: none; }
+}
 
 /* ─── Collapsed Pill ──────────────────────────────────────────────────────── */
 .island-pill {
   display: flex; align-items: center; justify-content: space-between;
   padding: 0 10px; cursor: pointer; flex-shrink: 0; position: relative;
 }
-.pill-content { display: flex; align-items: center; width: 100%; height: 100%; padding: 0 2px; }
+.pill-content { position: relative; z-index: 1; display: flex; align-items: center; width: 100%; height: 100%; padding: 0 2px; }
 .pill-idle { display: flex; align-items: center; gap: 7px; padding: 0 4px; }
 .pill-dot  { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.3); flex-shrink: 0; }
 .pill-label { color: rgba(255,255,255,0.5); font-size: 12px; font-weight: 500; }
@@ -56,7 +161,7 @@ html, body, #root {
 
 /* ─── Expanded Panel ──────────────────────────────────────────────────────── */
 .island-panel { display: flex; flex-direction: column; cursor: default; position: relative; }
-.panel-inner  { display: flex; flex-direction: column; width: 100%; height: 100%; overflow: hidden; }
+.panel-inner  { position: relative; z-index: 1; display: flex; flex-direction: column; width: 100%; height: 100%; overflow: hidden; }
 
 /* Centered Top Tab Bar */
 .panel-tabbar {
@@ -85,9 +190,14 @@ html, body, #root {
   width: 28px; height: 28px; border-radius: 10px;
   background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
   color: rgba(255,255,255,0.65); display: flex; align-items: center; justify-content: center;
-  cursor: pointer; transition: background 0.12s;
+  cursor: pointer; transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
 .palette-btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+.palette-btn.active {
+  background: rgba(216, 180, 254, 0.22);
+  border-color: rgba(216, 180, 254, 0.55);
+  color: #e9d5ff;
+}
 
 .panel-body {
   flex: 1; display: flex; flex-direction: column; overflow: hidden;
