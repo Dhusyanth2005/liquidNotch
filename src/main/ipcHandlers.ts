@@ -1,4 +1,4 @@
-import { app, ipcMain, clipboard, shell, dialog, nativeImage } from 'electron'
+import { app, ipcMain, clipboard, shell, dialog, nativeImage, net } from 'electron'
 import { spawn } from 'child_process'
 import { readFileSync } from 'fs'
 import os from 'os'
@@ -146,6 +146,52 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
     const ram = Math.round(((totalMem - os.freemem()) / totalMem) * 100)
     return { cpu, ram }
   })
+  let weatherCache: { text: string; ts: number } | null = null
+  ipcMain.handle('system:weather', async () => {
+    if (weatherCache && Date.now() - weatherCache.ts < 10 * 60_000) return weatherCache.text
+    try {
+      const fn = net?.fetch ? net.fetch.bind(net) : fetch
+      let lat = 0, lon = 0, city = ''
+      try {
+        const gRes = await fn('https://ipwho.is/', { signal: AbortSignal.timeout(4500) })
+        if (gRes.ok) {
+          const g: any = await gRes.json()
+          if (g?.success && typeof g.latitude === 'number') {
+            lat = g.latitude; lon = g.longitude; city = g.city || ''
+          }
+        }
+      } catch { /* ignore */ }
+      if (!lat && !lon) {
+        const gRes2 = await fn('http://ip-api.com/json/?fields=city,lat,lon', { signal: AbortSignal.timeout(4500) })
+        if (gRes2.ok) {
+          const g2: any = await gRes2.json()
+          if (typeof g2?.lat === 'number') { lat = g2.lat; lon = g2.lon; city = g2.city || '' }
+        }
+      }
+      if (!lat && !lon) return null
+      const wRes = await fn(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code`,
+        { signal: AbortSignal.timeout(4500) }
+      )
+      if (!wRes.ok) return null
+      const w: any = await wRes.json()
+      const temp = w?.current?.temperature_2m
+      const code = Number(w?.current?.weather_code ?? -1)
+      if (typeof temp !== 'number') return null
+      const cond =
+        code === 0 ? 'Clear' :
+        code <= 3 ? 'Cloudy' :
+        code <= 48 ? 'Fog' :
+        code <= 57 ? 'Drizzle' :
+        code <= 67 ? 'Rain' :
+        code <= 77 ? 'Snow' :
+        code <= 82 ? 'Showers' :
+        code >= 95 ? 'Storm' : 'Fair'
+      const text = `${Math.round(temp)}°C · ${cond}${city ? ` · ${city}` : ''}`
+      weatherCache = { text, ts: Date.now() }
+      return text
+    } catch { return null }
+  })
   ipcMain.handle('clipboard:read', () => {
     const img = clipboard.readImage()
     if (!img.isEmpty()) {
@@ -205,6 +251,9 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
     } catch { /* ignore */ }
   })
   ipcMain.handle('island:resize', (_e, w: number, h: number) => wm.resizeIsland(w, h))
+  ipcMain.handle('focus:open', (_e, mins: number, secLeft: number) => wm.openFocusWindow(mins, secLeft))
+  ipcMain.handle('focus:close', (_e, state?: { mins: number; secLeft: number; running: boolean }) => wm.closeFocusWindow(state))
+  ipcMain.handle('system:wallpaper', () => native.getDesktopWallpaper())
   ipcMain.handle('taskbar:hide',  () => native.hideWindowsTaskbar())
   ipcMain.handle('taskbar:show',  () => native.showWindowsTaskbar())
   ipcMain.handle('power:get',     () => native.getPowerMode())

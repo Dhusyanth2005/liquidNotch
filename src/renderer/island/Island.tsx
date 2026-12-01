@@ -220,6 +220,11 @@ export const Island: React.FC = () => {
       const key = c.type === 'image' ? `img:${c.dataUrl?.slice(0, 80)}:${c.dataUrl?.length}` : `txt:${c.text}`
       setClipItems(prev => [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now }, ...prev.filter(x => x.key !== key)].slice(0, 12))
     })
+    const offFocus = api.onFocusSync?.((s: { mins: number; secLeft: number; running: boolean }) => {
+      if (s?.mins) setFocusMins(s.mins)
+      if (typeof s?.secLeft === 'number') setTimerSec(s.secLeft)
+      setTimerRunning(!!s?.running)
+    })
     api.getCurrentMedia?.().then((info: MediaInfo | null) => {
       if (info && info.title) setMedia(info)
     })
@@ -228,6 +233,7 @@ export const Island: React.FC = () => {
       offVol?.()
       offNotif?.()
       offClip?.()
+      offFocus?.()
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -263,11 +269,11 @@ export const Island: React.FC = () => {
   // ── Weather fetch when Dashboard opens ─────────────────────────────────
   useEffect(() => {
     if (!expanded || tab !== 'dashboard') return
-    fetch('https://wttr.in/?format=%C+%t', { signal: AbortSignal.timeout(3000) })
-      .then(r => r.ok ? r.text() : Promise.reject())
-      .then(t => { if (t.trim()) setWeatherText(t.trim()) })
-      .catch(() => setWeatherText('No connection right no...'))
-  }, [expanded, tab])
+    api?.getWeather?.().then((txt: string | null) => {
+      if (txt) setWeatherText(txt)
+      else setWeatherText('Weather unavailable')
+    }).catch(() => setWeatherText('Weather unavailable'))
+  }, [expanded, tab, api])
 
   // ── Audio device names for Calls tab ───────────────────────────────────
   useEffect(() => {
@@ -641,7 +647,10 @@ export const Island: React.FC = () => {
                         mins={focusMins}
                         secLeft={timerSec}
                         running={timerRunning}
-                        onToggle={() => setTimerRunning(r => !r)}
+                        onToggle={() => {
+                          doCollapse()
+                          api?.openFocus?.(focusMins, timerSec > 0 ? timerSec : focusMins * 60)
+                        }}
                         onDelta={(d) => {
                           const next = Math.max(5, Math.min(90, focusMins + d))
                           setFocusMins(next)

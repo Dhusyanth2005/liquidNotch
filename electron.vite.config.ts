@@ -20,7 +20,8 @@ export default defineConfig({
           island: resolve(__dirname, 'src/preload/island.ts'),
           controls: resolve(__dirname, 'src/preload/controls.ts'),
           settings: resolve(__dirname, 'src/preload/settings.ts'),
-          launchpad: resolve(__dirname, 'src/preload/launchpad.ts')
+          launchpad: resolve(__dirname, 'src/preload/launchpad.ts'),
+          focus: resolve(__dirname, 'src/preload/focus.ts')
         }
       }
     }
@@ -40,7 +41,8 @@ export default defineConfig({
           island: resolve(__dirname, 'src/renderer/island/index.html'),
           controls: resolve(__dirname, 'src/renderer/controls/index.html'),
           settings: resolve(__dirname, 'src/renderer/settings/index.html'),
-          launchpad: resolve(__dirname, 'src/renderer/launchpad/index.html')
+          launchpad: resolve(__dirname, 'src/renderer/launchpad/index.html'),
+          focus: resolve(__dirname, 'src/renderer/focus/index.html')
         },
         output: {
           // Keep each window's HTML in its own folder so loadFile() paths match

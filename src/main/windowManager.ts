@@ -10,6 +10,7 @@ export interface WindowRefs {
   controls: BrowserWindow | null
   settings: BrowserWindow | null
   launchpad: BrowserWindow | null
+  focus: BrowserWindow | null
 }
 
 export class WindowManager {
@@ -18,7 +19,8 @@ export class WindowManager {
     island: null,
     controls: null,
     settings: null,
-    launchpad: null
+    launchpad: null,
+    focus: null
   }
 
   private _taskbarAutoHideTimer: ReturnType<typeof setInterval> | null = null
@@ -451,6 +453,52 @@ export class WindowManager {
     // so animations never stutter from OS window resizing.
     this._islandW = width
     this._islandH = height
+  }
+
+  async openFocusWindow(mins: number, secLeft: number): Promise<void> {
+    if (this.windows.focus && !this.windows.focus.isDestroyed()) {
+      this.windows.focus.webContents.send('focus:init', { mins, secLeft })
+      this.windows.focus.show()
+      this.windows.focus.focus()
+      return
+    }
+    const { x, y, width, height } = screen.getPrimaryDisplay().bounds
+    const win = new BrowserWindow({
+      x, y, width, height,
+      frame: false,
+      transparent: false,
+      backgroundColor: '#09090d',
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      fullscreenable: true,
+      webPreferences: {
+        preload: join(__dirname, '../preload/focus.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false
+      }
+    })
+    win.setAlwaysOnTop(true, 'screen-saver')
+    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+      await win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/focus/index.html?mins=${mins}&sec=${secLeft}`)
+    } else {
+      await win.loadFile(join(__dirname, '../renderer/focus/index.html'), {
+        query: { mins: String(mins), sec: String(secLeft) }
+      })
+    }
+    win.on('closed', () => { this.windows.focus = null })
+    this.windows.focus = win
+  }
+
+  closeFocusWindow(state?: { mins: number; secLeft: number; running: boolean }): void {
+    if (state && this.windows.island && !this.windows.island.isDestroyed()) {
+      this.windows.island.webContents.send('focus:sync', state)
+    }
+    if (this.windows.focus && !this.windows.focus.isDestroyed()) {
+      this.windows.focus.close()
+    }
+    this.windows.focus = null
   }
 
   get(name: keyof WindowRefs): BrowserWindow | null {

@@ -4,8 +4,8 @@
  */
 
 import { spawn, spawnSync } from 'child_process'
-import { app as electronApp, net } from 'electron'
-import { writeFileSync, unlinkSync } from 'fs'
+import { app as electronApp, net, nativeImage } from 'electron'
+import { writeFileSync, unlinkSync, readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 
@@ -1323,6 +1323,24 @@ while ($true) {
   copyFileToClipboard(filePath: string): void {
     const escaped = filePath.replace(/'/g, "''")
     runPSSync(`Set-Clipboard -LiteralPath '${escaped}' -ErrorAction SilentlyContinue`)
+  },
+
+  /** Get current Windows desktop wallpaper resized as a data URL for ambient animation */
+  getDesktopWallpaper(): string {
+    try {
+      let wpPath = runPSSync(`(Get-ItemProperty 'HKCU:\\Control Panel\\Desktop' -Name WallPaper -ErrorAction SilentlyContinue).WallPaper`).trim()
+      if (!wpPath || !existsSync(wpPath)) {
+        const transcoded = join(process.env['APPDATA'] || '', 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper')
+        if (existsSync(transcoded)) wpPath = transcoded
+      }
+      if (!wpPath || !existsSync(wpPath)) return ''
+      let img = nativeImage.createFromPath(wpPath)
+      if (img.isEmpty()) {
+        img = nativeImage.createFromBuffer(readFileSync(wpPath))
+      }
+      if (img.isEmpty()) return ''
+      return img.resize({ width: 720 }).toDataURL()
+    } catch { return '' }
   },
 
   /**

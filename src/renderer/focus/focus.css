@@ -1,0 +1,154 @@
+.focus-screen {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #09090d;
+  color: #fff;
+  font-family: -apple-system, 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Apple Music style animated wallpaper mesh */
+.focus-amb-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.focus-amb-layer {
+  position: absolute;
+  inset: -45%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(72px) saturate(1.85) brightness(0.62);
+  will-change: transform;
+}
+.focus-amb-1 {
+  opacity: 0.92;
+  animation: focus-drift-1 20s ease-in-out infinite alternate;
+}
+.focus-amb-2 {
+  opacity: 0.65;
+  mix-blend-mode: screen;
+  animation: focus-drift-2 26s ease-in-out infinite alternate;
+}
+.focus-amb-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at center, rgba(10, 10, 14, 0.22), rgba(8, 8, 12, 0.62));
+}
+
+@keyframes focus-drift-1 {
+  0%   { transform: translate(-7%, -5%) scale(1.18) rotate(0deg); }
+  50%  { transform: translate(6%, 4%)   scale(1.28) rotate(12deg); }
+  100% { transform: translate(-4%, 7%)  scale(1.2)  rotate(-8deg); }
+}
+@keyframes focus-drift-2 {
+  0%   { transform: translate(7%, 5%)   scale(1.22) rotate(0deg); }
+  50%  { transform: translate(-6%, -5%) scale(1.32) rotate(-14deg); }
+  100% { transform: translate(5%, -7%)  scale(1.18) rotate(10deg); }
+}
+
+.focus-exit-btn {
+  position: absolute;
+  top: 28px;
+  right: 32px;
+  z-index: 2;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.08);
+  color: rgba(255,255,255,0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(16px);
+  transition: background 0.14s, transform 0.12s;
+}
+.focus-exit-btn:hover { background: rgba(255,255,255,0.18); transform: scale(1.06); }
+
+.focus-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
+.focus-kicker {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 2.2px;
+  text-transform: uppercase;
+  color: rgba(255,255,255,0.68);
+}
+
+.focus-big-ring {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.45));
+}
+
+.focus-big-time {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 54px;
+  font-weight: 700;
+  letter-spacing: -1.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.focus-ctrl-play {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: none;
+  background: #f4f4f5;
+  color: #111;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  transition: transform 0.12s, background 0.14s;
+}
+.focus-ctrl-play:hover { background: #fff; transform: scale(1.05); }
+.focus-ctrl-play:active { transform: scale(0.95); }
+
+.focus-ctrl-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(255,255,255,0.1);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(16px);
+  transition: background 0.14s, transform 0.12s;
+}
+.focus-ctrl-btn:hover { background: rgba(255,255,255,0.2); transform: scale(1.05); }
+.focus-ctrl-btn:active { transform: scale(0.95); }

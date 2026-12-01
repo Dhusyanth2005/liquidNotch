@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getBluetoothStatus:  ()                  => ipcRenderer.invoke('bluetooth:status'),
   setBluetoothEnabled: (enabled: boolean)  => ipcRenderer.invoke('bluetooth:set', enabled),
   getSystemStats:      ()                  => ipcRenderer.invoke('system:stats'),
+  getWeather:          ()                  => ipcRenderer.invoke('system:weather'),
   readClipboard:       ()                  => ipcRenderer.invoke('clipboard:read'),
   writeClipboard:      (item: any)         => ipcRenderer.invoke('clipboard:write', item),
   openExternal:        (url: string)       => ipcRenderer.invoke('system:openExternal', url),
@@ -36,6 +37,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Window
   resizeIsland:   (w: number, h: number) => ipcRenderer.invoke('island:resize', w, h),
+  openFocus:      (mins: number, secLeft: number) => ipcRenderer.invoke('focus:open', mins, secLeft),
   toggleControls: ()                     => ipcRenderer.invoke('window:toggleControls'),
   openSettings:   ()                     => ipcRenderer.invoke('window:openSettings'),
 
@@ -64,5 +66,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const fn = (_e: any, c: any) => cb(c)
     ipcRenderer.on('clipboard:changed', fn)
     return () => ipcRenderer.removeListener('clipboard:changed', fn)
+  },
+  onFocusSync: (cb: (s: { mins: number; secLeft: number; running: boolean }) => void) => {
+    const fn = (_e: any, s: any) => cb(s)
+    ipcRenderer.on('focus:sync', fn)
+    return () => ipcRenderer.removeListener('focus:sync', fn)
   }
 })
