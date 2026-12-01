@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // Media
@@ -24,24 +24,45 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setBluetoothEnabled: (enabled: boolean)  => ipcRenderer.invoke('bluetooth:set', enabled),
   getSystemStats:      ()                  => ipcRenderer.invoke('system:stats'),
   readClipboard:       ()                  => ipcRenderer.invoke('clipboard:read'),
-  writeClipboard:      (t: string)         => ipcRenderer.invoke('clipboard:write', t),
+  writeClipboard:      (item: any)         => ipcRenderer.invoke('clipboard:write', item),
+  openExternal:        (url: string)       => ipcRenderer.invoke('system:openExternal', url),
+  getPathForFile:      (file: File)        => webUtils.getPathForFile(file),
+  pickFiles:           ()                  => ipcRenderer.invoke('files:pick'),
+  openFile:            (p: string)         => ipcRenderer.invoke('files:open', p),
+  revealFile:          (p: string)         => ipcRenderer.invoke('files:reveal', p),
+  copyFile:            (p: string)         => ipcRenderer.invoke('files:copy', p),
+  getFilePreview:      (p: string)         => ipcRenderer.invoke('files:preview', p),
+  startFileDrag:       (p: string)         => ipcRenderer.send('files:dragStart', p),
 
   // Window
   resizeIsland:   (w: number, h: number) => ipcRenderer.invoke('island:resize', w, h),
   toggleControls: ()                     => ipcRenderer.invoke('window:toggleControls'),
   openSettings:   ()                     => ipcRenderer.invoke('window:openSettings'),
 
-  // Push from main
+  // Push from main (return unsubscribe functions for React StrictMode cleanup)
   onMediaPush: (cb: (m: any) => void) => {
-    ipcRenderer.on('media:push', (_e, m) => cb(m))
+    const fn = (_e: any, m: any) => cb(m)
+    ipcRenderer.on('media:push', fn)
+    return () => ipcRenderer.removeListener('media:push', fn)
   },
   onMediaChanged: (cb: (m: any) => void) => {
-    ipcRenderer.on('media:changed', (_e, m) => cb(m))
+    const fn = (_e: any, m: any) => cb(m)
+    ipcRenderer.on('media:changed', fn)
+    return () => ipcRenderer.removeListener('media:changed', fn)
   },
   onVolumeChanged: (cb: (v: number) => void) => {
-    ipcRenderer.on('volume:changed', (_e, v) => cb(v))
+    const fn = (_e: any, v: number) => cb(v)
+    ipcRenderer.on('volume:changed', fn)
+    return () => ipcRenderer.removeListener('volume:changed', fn)
   },
   onNotification: (cb: (n: any) => void) => {
-    ipcRenderer.on('notification:new', (_e, n) => cb(n))
+    const fn = (_e: any, n: any) => cb(n)
+    ipcRenderer.on('notification:new', fn)
+    return () => ipcRenderer.removeListener('notification:new', fn)
+  },
+  onClipboardChanged: (cb: (c: any) => void) => {
+    const fn = (_e: any, c: any) => cb(c)
+    ipcRenderer.on('clipboard:changed', fn)
+    return () => ipcRenderer.removeListener('clipboard:changed', fn)
   }
 })

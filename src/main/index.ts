@@ -17,11 +17,12 @@ let keepHiddenTimer: ReturnType<typeof setInterval> | null = null
 function restoreTaskbar(): void {
   try {
     if (keepHiddenTimer) clearInterval(keepHiddenTimer)
-    // Synchronous PS: show Shell_TrayWnd and all Shell_SecondaryTrayWnd
+    // Synchronous PS: show Shell_TrayWnd, Shell_SecondaryTrayWnd, and restore Windows toast popups
     spawnSync('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-Command',
       `
+Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications' -Name 'ToastEnabled' -Value 1 -Type DWord -Force -ErrorAction SilentlyContinue
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -64,8 +65,9 @@ app.whenReady().then(async () => {
   setupIpcHandlers(windowManager, configManager)
   tray = setupTray(windowManager)
 
-  // Hide the native Windows taskbar so only our custom one shows
+  // Hide the native Windows taskbar & native toast popups so only LiquidNotch shows them
   native.hideWindowsTaskbar()
+  native.setWindowsToastsEnabled(false)
 
   // Keep re-hiding every 2s — Windows sometimes restores it on its own
   keepHiddenTimer = setInterval(() => {

@@ -1,5 +1,6 @@
-import { ipcMain, clipboard } from 'electron'
+import { app, ipcMain, clipboard, shell, dialog, nativeImage } from 'electron'
 import { spawn } from 'child_process'
+import { readFileSync } from 'fs'
 import os from 'os'
 import { native } from './nativeBridge'
 import type { WindowManager } from './windowManager'
@@ -7,17 +8,28 @@ import type { ConfigManager } from './configManager'
 
 let mediaPollingInterval:  ReturnType<typeof setInterval> | null = null
 let appsPollingInterval:   ReturnType<typeof setInterval> | null = null
+let mediaEpoch = 0
 
 export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void {
 
   // ─── Media ─────────────────────────────────────────────────────────────────
   ipcMain.handle('media:current', () => native.getCurrentMedia())
-  ipcMain.handle('media:control', (_e, action: string) => {
-    switch (action) {
-      case 'play':  native.mediaPlay();  break
-      case 'pause': native.mediaPause(); break
-      case 'next':  native.mediaNext();  break
-      case 'prev':  native.mediaPrev();  break
+  ipcMain.handle('media:control', async (_e, action: string) => {
+    if (action === 'play' || action === 'pause' || action === 'next' || action === 'prev') {
+      const myEpoch = ++mediaEpoch
+      await native.controlMedia(action)
+      // Wait briefly for player UI/SMTC to update, then push fresh state
+      setTimeout(async () => {
+        if (myEpoch !== mediaEpoch) return
+        try {
+          const media = await native.getCurrentMedia()
+          if (myEpoch !== mediaEpoch) return
+          const island = wm.get('island')
+          if (island && !island.isDestroyed()) {
+            island.webContents.send('media:push', media)
+          }
+        } catch { /* ignore */ }
+      }, 450)
     }
   })
 
@@ -134,8 +146,64 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
     const ram = Math.round(((totalMem - os.freemem()) / totalMem) * 100)
     return { cpu, ram }
   })
-  ipcMain.handle('clipboard:read', () => clipboard.readText())
-  ipcMain.handle('clipboard:write', (_e, text: string) => clipboard.writeText(text))
+  ipcMain.handle('clipboard:read', () => {
+    const img = clipboard.readImage()
+    if (!img.isEmpty()) {
+      const sz = img.getSize()
+      const out = sz.width > 640 ? img.resize({ width: 640 }) : img
+      return { type: 'image', dataUrl: out.toDataURL(), width: sz.width, height: sz.height }
+    }
+    const text = clipboard.readText()
+    return text && text.trim() ? { type: 'text', text } : null
+  })
+  ipcMain.handle('clipboard:write', (_e, item: string | { type: 'text' | 'image'; text?: string; dataUrl?: string }) => {
+    if (typeof item === 'string') {
+      clipboard.writeText(item)
+    } else if (item?.type === 'image' && item.dataUrl) {
+      const img = nativeImage.createFromDataURL(item.dataUrl)
+      if (!img.isEmpty()) clipboard.writeImage(img)
+    } else if (item?.text) {
+      clipboard.writeText(item.text)
+    }
+  })
+  ipcMain.handle('system:openExternal', (_e, url: string) => {
+    const clean = String(url || '').trim()
+    if (/^https?:\/\//i.test(clean)) return shell.openExternal(clean)
+  })
+  ipcMain.handle('files:pick', async () => {
+    const res = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] })
+    return res.canceled ? [] : res.filePaths
+  })
+  ipcMain.handle('files:open',   (_e, filePath: string) => shell.openPath(filePath))
+  ipcMain.handle('files:reveal', (_e, filePath: string) => shell.showItemInFolder(filePath))
+  ipcMain.handle('files:copy',   (_e, filePath: string) => native.copyFileToClipboard(filePath))
+  ipcMain.handle('files:preview', async (_e, filePath: string) => {
+    try {
+      if (/\.(png|jpe?g|webp|gif|bmp|ico|jfif)$/i.test(filePath)) {
+        let img = nativeImage.createFromPath(filePath)
+        if (img.isEmpty()) {
+          const buf = readFileSync(filePath)
+          img = nativeImage.createFromBuffer(buf)
+          if (img.isEmpty() && buf.length > 0 && buf.length < 2_000_000) {
+            const ext = filePath.split('.').pop()?.toLowerCase() || 'png'
+            const mime = ext === 'jpg' || ext === 'jfif' ? 'jpeg' : ext
+            return `data:image/${mime};base64,${buf.toString('base64')}`
+          }
+        }
+        if (!img.isEmpty()) {
+          return img.resize({ width: 160 }).toDataURL()
+        }
+      }
+      const icon = await app.getFileIcon(filePath, { size: 'large' })
+      return icon.isEmpty() ? '' : icon.toDataURL()
+    } catch { return '' }
+  })
+  ipcMain.on('files:dragStart', async (event, filePath: string) => {
+    try {
+      const icon = await app.getFileIcon(filePath, { size: 'normal' })
+      event.sender.startDrag({ file: filePath, icon })
+    } catch { /* ignore */ }
+  })
   ipcMain.handle('island:resize', (_e, w: number, h: number) => wm.resizeIsland(w, h))
   ipcMain.handle('taskbar:hide',  () => native.hideWindowsTaskbar())
   ipcMain.handle('taskbar:show',  () => native.showWindowsTaskbar())
@@ -145,6 +213,39 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   // ─── Start background push loops ───────────────────────────────────────────
   startMediaPolling(wm)
   startAppsPolling(wm)
+  // Watch Windows notifications and forward them to the Notch
+  native.watchNotifications((notif) => {
+    const island = wm.get('island')
+    if (island && !island.isDestroyed()) {
+      island.webContents.send('notification:new', notif)
+    }
+  })
+  // Watch clipboard (text + screenshots/images) so copied items appear in Notch Clipboard tab
+  let lastClipSig = ''
+  setInterval(() => {
+    const island = wm.get('island')
+    if (!island || island.isDestroyed()) return
+    const img = clipboard.readImage()
+    if (!img.isEmpty()) {
+      const sz = img.getSize()
+      const small = sz.width > 640 ? img.resize({ width: 640 }) : img
+      const dataUrl = small.toDataURL()
+      const sig = `img:${sz.width}x${sz.height}:${dataUrl.slice(0, 80)}:${dataUrl.length}`
+      if (sig !== lastClipSig) {
+        lastClipSig = sig
+        island.webContents.send('clipboard:changed', { type: 'image', dataUrl, width: sz.width, height: sz.height })
+      }
+      return
+    }
+    const txt = clipboard.readText()
+    if (txt && txt.trim()) {
+      const sig = `txt:${txt}`
+      if (sig !== lastClipSig) {
+        lastClipSig = sig
+        island.webContents.send('clipboard:changed', { type: 'text', text: txt })
+      }
+    }
+  }, 1200)
   // Warm up Launchpad installed apps cache in background
   setTimeout(() => { native.getInstalledApps().catch(() => {}) }, 3000)
 }
@@ -158,8 +259,10 @@ function startMediaPolling(wm: WindowManager): void {
   mediaPollingInterval = setInterval(async () => {
     if (busy) return          // skip if previous PS call still running
     busy = true
+    const epochAtStart = mediaEpoch
     try {
       const media  = await native.getCurrentMedia()   // ← awaited ✓
+      if (epochAtStart !== mediaEpoch) return         // discard stale poll if user clicked control mid-flight
       const island = wm.get('island')
       if (!island || island.isDestroyed()) return
 

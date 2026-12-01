@@ -47,11 +47,11 @@ function runPSSync(script: string, timeoutMs = 6_000): string {
 // ─── Electron icon cache ──────────────────────────────────────────────────────
 
 const _iconCache = new Map<string, string>()
-const _albumArtCache = new Map<string, { art: string | null; ts: number }>()
+const _albumArtCache = new Map<string, { art: string | null; duration: number; ts: number }>()
 
 function cleanMusicQuery(s: string): string {
   return s
-    .replace(/^[▶⏸⏹♫♪\s]+/, '')
+    .replace(/^(?:\s*(?:\(paused\)|\(playing\)|\(\d+\s*\/\s*\d+\)|[▶⏸⏹♫♪]))+\s*/i, '')
     .replace(/\s*[\(\[](?:feat\.?|ft\.?|official\s*video|official\s*audio|lyric\s*video|lyrics|audio|hd|4k|flac|mp3|remaster(?:ed)?[^\)\]]*)[\)\]]/gi, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -76,7 +76,7 @@ async function downloadAsBase64(url: string): Promise<string | null> {
   } catch { return null }
 }
 
-async function tryItunesArt(query: string, country = ''): Promise<string | null> {
+async function tryItunesArt(query: string, country = ''): Promise<{ art: string; duration: number } | null> {
   if (!query) return null
   const cParam = country ? `&country=${country}` : ''
   const data = await fetchJson(`https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=5${cParam}`)
@@ -84,13 +84,16 @@ async function tryItunesArt(query: string, country = ''): Promise<string | null>
   for (const r of results) {
     if (r?.artworkUrl100) {
       const b64 = await downloadAsBase64(String(r.artworkUrl100).replace('100x100bb', '300x300bb'))
-      if (b64) return b64
+      if (b64) {
+        const dur = r.trackTimeMillis ? Math.round(Number(r.trackTimeMillis) / 1000) : 0
+        return { art: b64, duration: dur }
+      }
     }
   }
   return null
 }
 
-async function tryDeezerArt(query: string): Promise<string | null> {
+async function tryDeezerArt(query: string): Promise<{ art: string; duration: number } | null> {
   if (!query) return null
   const data = await fetchJson(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`)
   const items: any[] = Array.isArray(data?.data) ? data.data : []
@@ -98,7 +101,10 @@ async function tryDeezerArt(query: string): Promise<string | null> {
     const url: string | undefined = item?.album?.cover_big || item?.album?.cover_medium || item?.album?.cover
     if (url) {
       const b64 = await downloadAsBase64(url)
-      if (b64) return b64
+      if (b64) {
+        const dur = item.duration ? Math.round(Number(item.duration)) : 0
+        return { art: b64, duration: dur }
+      }
     }
   }
   return null
@@ -131,83 +137,94 @@ function parseDurationSec(txt: string): number {
   return 0
 }
 
-async function tryYouTubeArt(title: string, artist: string): Promise<string | null> {
+async function tryYouTubeMusicArt(title: string, artist: string): Promise<{ art: string; duration: number } | null> {
   if (!title) return null
   try {
-    const query = `${title} ${artist} audio`.trim()
+    const query = `${title} ${artist}`.trim()
     const fn = net?.fetch ? net.fetch.bind(net) : fetch
-    const res = await fn(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+    const res = await fn('https://music.youtube.com/youtubei/v1/search', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Origin': 'https://music.youtube.com',
+        'Referer': 'https://music.youtube.com/'
+      },
+      body: JSON.stringify({
+        context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20240724.01.00', hl: 'en', gl: 'US' } },
+        query,
+        params: 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV'
+      }),
       signal: AbortSignal.timeout(5000)
     })
     if (!res.ok) return null
-    const html = await res.text()
-    const marker = 'var ytInitialData = '
-    const start = html.indexOf(marker)
-    if (start < 0) return null
-    const end = html.indexOf(';</script>', start)
-    if (end < 0) return null
-    const json = JSON.parse(html.slice(start + marker.length, end))
-
-    const contents: any[] =
-      json?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents ?? []
-    const videos: any[] = []
-    for (const sec of contents) {
-      for (const item of sec?.itemSectionRenderer?.contents ?? []) {
-        if (item?.videoRenderer?.videoId) videos.push(item.videoRenderer)
-      }
-    }
-    if (videos.length === 0) return null
+    const d: any = await res.json()
+    const tabs: any[] = d?.contents?.tabbedSearchResultsRenderer?.tabs ?? []
+    const sections: any[] = tabs[0]?.tabRenderer?.content?.sectionListRenderer?.contents ?? []
 
     const titleWords  = title.toLowerCase().split(/\s+/).filter(w => w.length > 1)
     const artistWords = artist.toLowerCase().split(/\s+/).filter(w => w.length > 1)
-    const junkWords   = ['reaction', 'cover', 'karaoke', 'remix', 'slowed', 'reverb', '8d', 'tutorial', 'guitar', 'piano', 'live']
-    const qLower      = `${title} ${artist}`.toLowerCase()
 
-    let bestId: string | null = null
+    let bestUrl: string | null = null
+    let bestDur = 0
     let bestScore = -Infinity
 
-    for (const v of videos.slice(0, 10)) {
-      const vTitle   = (v.title?.runs?.map((r: any) => r.text).join('') ?? '').toLowerCase()
-      const channel  = (v.ownerText?.runs?.map((r: any) => r.text).join('') ?? '').toLowerCase()
-      const durSec   = parseDurationSec(v.lengthText?.simpleText ?? '')
+    for (const sec of sections) {
+      const items: any[] = sec?.musicShelfRenderer?.contents ?? []
+      for (const it of items.slice(0, 6)) {
+        const r = it?.musicResponsiveListItemRenderer
+        if (!r) continue
+        const thumbs: any[] = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ?? []
+        const rawUrl: string | undefined = thumbs[thumbs.length - 1]?.url
+        if (!rawUrl) continue
 
-      let titleHits = 0
-      for (const w of titleWords) { if (vTitle.includes(w)) titleHits++ }
-      if (titleWords.length > 0 && titleHits < Math.ceil(titleWords.length * 0.5)) continue
+        const vTitle = (r.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.map((x: any) => x.text).join('') ?? '').toLowerCase()
+        const sub    = (r.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.map((x: any) => x.text).join('') ?? '').toLowerCase()
 
-      let score = titleHits * 4
-      for (const w of artistWords) {
-        if (vTitle.includes(w) || channel.includes(w)) score += 3
-      }
-      if (channel.endsWith('- topic') || channel.includes('vevo')) score += 6
-      if (vTitle.includes('official audio') || vTitle.includes('audio')) score += 3
-      for (const j of junkWords) {
-        if (!qLower.includes(j) && vTitle.includes(j)) score -= 6
-      }
-      if (durSec > 0 && (durSec < 45 || durSec > 720)) score -= 8
+        let titleHits = 0
+        for (const w of titleWords) { if (vTitle.includes(w)) titleHits++ }
+        if (titleWords.length > 0 && titleHits < Math.ceil(titleWords.length * 0.5)) continue
 
-      if (score > bestScore) {
-        bestScore = score
-        bestId = v.videoId
+        let artistHits = 0
+        for (const w of artistWords) {
+          if (sub.includes(w) || vTitle.includes(w)) artistHits++
+        }
+        if (artistWords.length > 0 && artistHits === 0) continue
+
+        const score = titleHits * 4 + artistHits * 3
+        if (score > bestScore) {
+          bestScore = score
+          bestUrl = rawUrl.replace(/=w\d+-h\d+/, '=w360-h360')
+          const durMatch = sub.match(/(\d+:\d+(?::\d+)?)\s*$/)
+          bestDur = durMatch ? parseDurationSec(durMatch[1]) : 0
+        }
       }
     }
 
-    if (!bestId || bestScore < 4) return null
-    return await downloadAsBase64(`https://i.ytimg.com/vi/${bestId}/mqdefault.jpg`)
+    if (!bestUrl || bestScore < 4) return null
+    const b64 = await downloadAsBase64(bestUrl)
+    return b64 ? { art: b64, duration: bestDur } : null
   } catch { return null }
 }
 
-async function fetchAlbumArtFallback(title: string, artist: string, album = ''): Promise<string | null> {
+async function fetchAlbumArtFallback(title: string, artist: string, album = ''): Promise<{ art: string | null; duration: number }> {
   const key = `${title}::${artist}`.toLowerCase()
   const cached = _albumArtCache.get(key)
   if (cached) {
-    if (cached.art) return cached.art
-    if (Date.now() - cached.ts < 30_000) return null
+    if (cached.art) return { art: cached.art, duration: cached.duration }
+    if (Date.now() - cached.ts < 30_000) return { art: null, duration: 0 }
   }
 
-  const cTitle  = cleanMusicQuery(title)
-  const cArtist = artist.toLowerCase() === 'feishin' ? '' : cleanMusicQuery(artist)
+  let cTitle  = cleanMusicQuery(title)
+  let cArtist = artist.toLowerCase() === 'feishin' ? '' : cleanMusicQuery(artist)
+  if (cArtist) {
+    const dup = cArtist.match(/^(.+?)\s+[-–—]\s+(.+)$/)
+    if (dup) {
+      const left = dup[1].trim(), right = dup[2].trim()
+      if (right.toLowerCase() === cTitle.toLowerCase()) { cTitle = left; cArtist = right }
+      else if (left.toLowerCase() === cTitle.toLowerCase()) { cTitle = right; cArtist = left }
+    }
+  }
   const firstArtist = cArtist.split(/[,;&\/]/)[0]?.trim() ?? ''
   const cAlbum  = cleanMusicQuery(album)
 
@@ -219,33 +236,35 @@ async function fetchAlbumArtFallback(title: string, artist: string, album = ''):
   ].filter(Boolean)))
 
   let art: string | null = null
+  let duration = 0
   for (const q of queries) {
-    art = await tryItunesArt(q)
-    if (art) break
+    const hit = await tryItunesArt(q)
+    if (hit) { art = hit.art; duration = hit.duration; break }
   }
   if (!art) {
     for (const q of queries) {
-      art = await tryItunesArt(q, 'in')
-      if (art) break
+      const hit = await tryItunesArt(q, 'in')
+      if (hit) { art = hit.art; duration = hit.duration; break }
     }
   }
   if (!art) {
     for (const q of queries) {
-      art = await tryDeezerArt(q)
-      if (art) break
+      const hit = await tryDeezerArt(q)
+      if (hit) { art = hit.art; duration = hit.duration; break }
     }
   }
   if (!art && cTitle) {
     art = await tryMusicBrainzArt(cTitle, firstArtist)
   }
   if (!art && cTitle) {
-    art = await tryYouTubeArt(cTitle, firstArtist)
+    const hit = await tryYouTubeMusicArt(cTitle, firstArtist)
+    if (hit) { art = hit.art; if (duration === 0) duration = hit.duration }
   }
 
-  console.log(`[Media] art lookup "${cTitle}" / "${cArtist}" -> ${art ? `OK (${art.length} chars)` : 'MISS'}`)
+  console.log(`[Media] art lookup "${cTitle}" / "${cArtist}" -> ${art ? `OK (${art.length} chars, dur=${duration}s)` : 'MISS'}`)
   if (_albumArtCache.size > 60) _albumArtCache.clear()
-  _albumArtCache.set(key, { art, ts: Date.now() })
-  return art
+  _albumArtCache.set(key, { art, duration, ts: Date.now() })
+  return { art, duration }
 }
 
 async function getElectronIcon(exePath: string): Promise<string> {
@@ -292,6 +311,7 @@ export const native = {
     // Only SW_HIDE — do NOT set auto-hide via SHAppBarMessage(lParam=1)
     // because auto-hide causes Windows to pop it back up on mouse-to-bottom-edge.
     const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -320,6 +340,7 @@ while (\$h -ne [IntPtr]::Zero) {
 
   showWindowsTaskbar(): void {
     const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -585,6 +606,7 @@ ConvertTo-Json -InputObject @($deduped) -Compress -Depth 2
   focusWindow(hwnd: number): Promise<void> {
     const hNum = Math.trunc(hwnd)
     const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -640,6 +662,59 @@ if($pid -gt 0){
     const sep = '~~SEP~~'
     const script = `
 Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), ComImport]
+public class MMDevEnumCom {}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevEnum { int N1(); [PreserveSig] int GetDefaultAudioEndpoint(int df, int r, out IMMDev d); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDev { [PreserveSig] int Activate(ref Guid iid, int cls, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessMgr2 { int N1(); int N2(); [PreserveSig] int GetSessionEnumerator(out IASessEnum e); }
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessEnum { [PreserveSig] int GetCount(out int c); [PreserveSig] int GetSession(int i, out IASessCtrl s); }
+[Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessCtrl { [PreserveSig] int GetState(out int st); }
+[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessCtrl2 {
+    [PreserveSig] int GetState(out int st);
+    int N1(); int N2(); int N3(); int N4(); int N5(); int N6(); int N7(); int N8();
+    [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    [PreserveSig] int GetProcessId(out uint pid);
+}
+[Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAMeter { [PreserveSig] int GetPeakValue(out float pk); }
+public class AudioCheck {
+    public static bool IsPlaying(string[] names) {
+        try {
+            var e = (IMMDevEnum)(new MMDevEnumCom());
+            IMMDev dev; if (e.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return false;
+            Guid iid = typeof(IASessMgr2).GUID; object mo;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out mo) != 0 || mo == null) return false;
+            IASessEnum se; if (((IASessMgr2)mo).GetSessionEnumerator(out se) != 0 || se == null) return false;
+            int cnt; se.GetCount(out cnt);
+            for (int i = 0; i < cnt; i++) {
+                IASessCtrl c; if (se.GetSession(i, out c) != 0 || c == null) continue;
+                int st = 0; c.GetState(out st); if (st != 1) continue;
+                var c2 = c as IASessCtrl2; if (c2 == null) continue;
+                uint pid = 0; c2.GetProcessId(out pid); if (pid == 0) continue;
+                try {
+                    string pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+                    bool hit = false; foreach (var n in names) { if (pn.Contains(n)) { hit = true; break; } }
+                    if (!hit) continue;
+                    var m = c as IAMeter;
+                    if (m != null) { float pk = 0; m.GetPeakValue(out pk); if (pk > 0.0001f) return true; }
+                    else return true;
+                } catch {}
+            }
+        } catch {}
+        return false;
+    }
+}
+'@ -IgnoreWarnings 2>$null
 [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
 [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType=WindowsRuntime] | Out-Null
 $asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
@@ -715,20 +790,24 @@ try {
         if ($bestProps) { $art = Read-Thumb $bestProps }
     }
 
-    # Fallback: if no SMTC session is actively playing, check Feishin window title
+    # Fallback: if no SMTC session is actively playing, check Feishin window title + real Core Audio peak
     if (-not $best -or -not $best.p) {
+        $feishinAudio = [AudioCheck]::IsPlaying(@('feishin','mpv'))
         $fp = Get-Process -Name 'Feishin' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -and $_.MainWindowTitle.Trim() -ne 'Feishin' } | Select-Object -First 1
         if ($fp) {
-            $wt = $fp.MainWindowTitle.Trim() -replace '^[▶⏸⏹♫♪\s]+', ''
-            $wt = $wt -replace '^\(\d+\s*/\s*\d+\)\s*', ''
+            $rawWt = $fp.MainWindowTitle.Trim()
+            $isFeishinPlay = $feishinAudio
+            $wt = $rawWt -replace '^(?:\s*(?:\(Paused\)|\(Playing\)|\[Paused\]|\[Playing\]|\(\d+\s*/\s*\d+\)|[▶⏸⏹♫♪]))+\s*', ''
             $wt = $wt -replace '\s*[-–—]\s*Feishin\s*$', ''
             if ($wt -and $wt -ne 'Feishin') {
                 $parts = $wt -split '\s+[-–—]\s+', 2
                 $ft = $parts[0].Trim()
                 $fa = if ($parts.Count -gt 1) { $parts[1].Trim() } else { '' }
-                $best = @{ t = $ft; a = $fa; al = ''; p = $true }
+                $best = @{ t = $ft; a = $fa; al = ''; p = $isFeishinPlay }
                 $dur = 0; $pos = 0; $art = ''
             }
+        } elseif ($best -and $feishinAudio) {
+            $best.p = $true
         }
     }
 
@@ -740,8 +819,7 @@ try {
     if (!out || out === 'NULL') return null
     const parts = out.split(sep)
     let title = (parts[0]?.trim() ?? '')
-      .replace(/^[▶⏸⏹♫♪\s]+/, '')
-      .replace(/^\(\d+\s*\/\s*\d+\)\s*/, '')
+      .replace(/^(?:\s*(?:\(paused\)|\(playing\)|\(\d+\s*\/\s*\d+\)|[▶⏸⏹♫♪]))+\s*/i, '')
       .replace(/\s*[-–—]\s*Feishin\s*$/i, '')
       .trim()
     if (!title) return null
@@ -757,16 +835,18 @@ try {
     }
     const album = parts[2]?.trim() ?? ''
     const isPlaying = parts[3]?.trim() === 'True'
-    const duration = parseInt(parts[4] ?? '0', 10) || 0
+    let duration = parseInt(parts[4] ?? '0', 10) || 0
     const position = parseInt(parts[5] ?? '0', 10) || 0
     let albumArt: string | null = parts[6]?.replace(/\s+/g, '') || null
 
     if (albumArt) {
       const key = `${title}::${artist}`.toLowerCase()
       if (_albumArtCache.size > 60) _albumArtCache.clear()
-      _albumArtCache.set(key, { art: albumArt, ts: Date.now() })
+      _albumArtCache.set(key, { art: albumArt, duration, ts: Date.now() })
     } else {
-      albumArt = await fetchAlbumArtFallback(title, artist, album)
+      const fb = await fetchAlbumArtFallback(title, artist, album)
+      albumArt = fb.art
+      if (duration === 0 && fb.duration > 0) duration = fb.duration
     }
 
     return {
@@ -780,11 +860,107 @@ try {
     }
   },
 
-  // ── Media key dispatch via keybd_event ────────────────────────────────────
-  mediaPlay(): void { _sendKey(0xB3) },
-  mediaPause(): void { _sendKey(0xB3) },
-  mediaNext(): void { _sendKey(0xB0) },
-  mediaPrev(): void { _sendKey(0xB1) },
+  // ── Media control: try WinRT SMTC first, fall back to extended media key ───
+  async controlMedia(action: 'play' | 'pause' | 'next' | 'prev'): Promise<void> {
+    const vk = action === 'next' ? 0xB0 : action === 'prev' ? 0xB1 : 0xB3
+    const method =
+      action === 'play'  ? 'TryPlayAsync' :
+      action === 'pause' ? 'TryPauseAsync' :
+      action === 'next'  ? 'TrySkipNextAsync' : 'TrySkipPreviousAsync'
+
+    const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), ComImport]
+public class MMDevEnumCom {}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevEnum { int N1(); [PreserveSig] int GetDefaultAudioEndpoint(int df, int r, out IMMDev d); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDev { [PreserveSig] int Activate(ref Guid iid, int cls, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessMgr2 { int N1(); int N2(); [PreserveSig] int GetSessionEnumerator(out IASessEnum e); }
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessEnum { [PreserveSig] int GetCount(out int c); [PreserveSig] int GetSession(int i, out IASessCtrl s); }
+[Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessCtrl { [PreserveSig] int GetState(out int st); }
+[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessCtrl2 {
+    [PreserveSig] int GetState(out int st);
+    int N1(); int N2(); int N3(); int N4(); int N5(); int N6(); int N7(); int N8();
+    [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    [PreserveSig] int GetProcessId(out uint pid);
+}
+[Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAMeter { [PreserveSig] int GetPeakValue(out float pk); }
+public class AudioCheck {
+    public static bool IsPlaying(string[] names) {
+        try {
+            var e = (IMMDevEnum)(new MMDevEnumCom());
+            IMMDev dev; if (e.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return false;
+            Guid iid = typeof(IASessMgr2).GUID; object mo;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out mo) != 0 || mo == null) return false;
+            IASessEnum se; if (((IASessMgr2)mo).GetSessionEnumerator(out se) != 0 || se == null) return false;
+            int cnt; se.GetCount(out cnt);
+            for (int i = 0; i < cnt; i++) {
+                IASessCtrl c; if (se.GetSession(i, out c) != 0 || c == null) continue;
+                int st = 0; c.GetState(out st); if (st != 1) continue;
+                var c2 = c as IASessCtrl2; if (c2 == null) continue;
+                uint pid = 0; c2.GetProcessId(out pid); if (pid == 0) continue;
+                try {
+                    string pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+                    bool hit = false; foreach (var n in names) { if (pn.Contains(n)) { hit = true; break; } }
+                    if (!hit) continue;
+                    var m = c as IAMeter;
+                    if (m != null) { float pk = 0; m.GetPeakValue(out pk); if (pk > 0.0001f) return true; }
+                    else return true;
+                } catch {}
+            }
+        } catch {}
+        return false;
+    }
+}
+'@ -IgnoreWarnings 2>$null
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+$asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+})[0]
+function WinRTAwait($op, $T) {
+    $t = $asTaskM.MakeGenericMethod($T).Invoke($null, @($op))
+    $t.Wait(3000) | Out-Null; return $t.Result
+}
+$handled = $false
+try {
+    $mgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+    $s = $mgr.GetCurrentSession()
+    if (-not $s) {
+        $all = @($mgr.GetSessions())
+        if ($all.Count -gt 0) { $s = $all[0] }
+    }
+    if ($s) {
+        $ok = WinRTAwait ($s.${method}()) ([bool])
+        if ($ok) { $handled = $true }
+    }
+} catch {}
+if (-not $handled) {
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public class MediaKeyExt { [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo); }
+'@ -IgnoreWarnings 2>$null
+    [MediaKeyExt]::keybd_event(${vk}, 0, 1, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 35
+    [MediaKeyExt]::keybd_event(${vk}, 0, 3, [UIntPtr]::Zero)
+}
+`
+    await runPS(script, 5000)
+  },
+  mediaPlay(): void  { void this.controlMedia('play') },
+  mediaPause(): void { void this.controlMedia('pause') },
+  mediaNext(): void  { void this.controlMedia('next') },
+  mediaPrev(): void  { void this.controlMedia('prev') },
 
   // ── Volume via Core Audio (winmm fallback) ────────────────────────────────
   getVolume(): number {
@@ -1078,6 +1254,7 @@ ConvertTo-Json -InputObject @($list) -Compress -Depth 2
   watchForegroundDesktop(onChange: (onDesktop: boolean) => void): () => void {
     const selfPid = process.pid
     const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -1128,6 +1305,111 @@ while ($true) {
         const t = line.trim()
         if (t === 'D') onChange(true)
         else if (t === 'A') onChange(false)
+      }
+    })
+    return () => {
+      try { child.kill() } catch { }
+      try { unlinkSync(tmp) } catch { }
+    }
+  },
+
+  /** Enable or disable Windows native toast notification popups */
+  setWindowsToastsEnabled(enabled: boolean): void {
+    const val = enabled ? 1 : 0
+    runPSSync(`Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications' -Name 'ToastEnabled' -Value ${val} -Type DWord -Force -ErrorAction SilentlyContinue`)
+  },
+
+  /** Copy a file to Windows clipboard (CF_HDROP) so Ctrl+V pastes the file */
+  copyFileToClipboard(filePath: string): void {
+    const escaped = filePath.replace(/'/g, "''")
+    runPSSync(`Set-Clipboard -LiteralPath '${escaped}' -ErrorAction SilentlyContinue`)
+  },
+
+  /**
+   * Watches Windows Toast notifications via WinRT UserNotificationListener
+   * and emits new notifications as they arrive.
+   */
+  watchNotifications(onNotif: (n: { id: number; app: string; title: string; body: string }) => void): () => void {
+    const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+[Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null
+[Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null
+[Windows.UI.Notifications.NotificationKinds, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null
+$asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+})[0]
+function WinRTAwait($op, $T) {
+    $t = $asTaskM.MakeGenericMethod($T).Invoke($null, @($op))
+    $t.Wait(5000) | Out-Null; return $t.Result
+}
+$l = [Windows.UI.Notifications.Management.UserNotificationListener]::Current
+$acc = WinRTAwait ($l.RequestAccessAsync()) ([Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus])
+if ($acc -ne [Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus]::Allowed) { exit }
+
+$seen = @{}
+try {
+    $init = WinRTAwait ($l.GetNotificationsAsync([Windows.UI.Notifications.NotificationKinds]::Toast)) ([System.Collections.Generic.IReadOnlyList[Windows.UI.Notifications.UserNotification]])
+    foreach ($n in $init) { $seen[[string]$n.Id] = $true }
+} catch {}
+
+while ($true) {
+    Start-Sleep -Milliseconds 1200
+    try {
+        $list = WinRTAwait ($l.GetNotificationsAsync([Windows.UI.Notifications.NotificationKinds]::Toast)) ([System.Collections.Generic.IReadOnlyList[Windows.UI.Notifications.UserNotification]])
+        foreach ($n in $list) {
+            $id = [string]$n.Id
+            if ($seen.ContainsKey($id)) { continue }
+            $seen[$id] = $true
+            $appName = ''
+            try { $appName = [string]$n.AppInfo.DisplayInfo.DisplayName } catch {}
+            $texts = @()
+            try {
+                $binding = $n.Notification.Visual.GetBinding('ToastGeneric')
+                if ($binding) {
+                    foreach ($el in $binding.GetTextElements()) {
+                        if ($el.Text) { $texts += $el.Text.Trim() }
+                    }
+                }
+            } catch {}
+            $title = if ($texts.Count -gt 0) { $texts[0] } else { $appName }
+            $body  = if ($texts.Count -gt 1) { ($texts[1..($texts.Count-1)] -join ' - ') } else { '' }
+            if (-not $title -and -not $body) { continue }
+            $obj = [PSCustomObject]@{
+                id    = [int]$n.Id
+                app   = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($appName))
+                title = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($title))
+                body  = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($body))
+            }
+            [Console]::Out.WriteLine(($obj | ConvertTo-Json -Compress))
+            [Console]::Out.Flush()
+        }
+    } catch {}
+}
+`
+    const tmp = join(tmpdir(), `liquidnotch_notif_${Date.now()}.ps1`)
+    writeFileSync(tmp, `\uFEFF${script}`, 'utf8')
+    const child = spawn('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmp],
+      { windowsHide: true }
+    )
+    let buf = ''
+    child.stdout?.on('data', (d: Buffer) => {
+      buf += d.toString('utf8')
+      const lines = buf.split(/\r?\n/)
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const t = line.trim()
+        if (!t) continue
+        try {
+          const p = JSON.parse(t)
+          onNotif({
+            id: Number(p.id) || Date.now(),
+            app:   p.app   ? Buffer.from(String(p.app),   'base64').toString('utf8') : '',
+            title: p.title ? Buffer.from(String(p.title), 'base64').toString('utf8') : '',
+            body:  p.body  ? Buffer.from(String(p.body),  'base64').toString('utf8') : '',
+          })
+        } catch { /* ignore */ }
       }
     })
     return () => {

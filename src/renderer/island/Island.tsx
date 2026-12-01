@@ -6,7 +6,7 @@ import {
   SkipBack, SkipForward, Play, Pause,
   Wifi, Bluetooth, Moon, Volume2, VolumeX, Sun, Battery, BatteryCharging,
   Mic, MicOff, Camera, ChevronDown, Minus, Plus, CloudSun,
-  ArrowDown, ArrowUp, Trash2, Copy, ExternalLink
+  ArrowDown, ArrowUp, Trash2, Copy, ExternalLink, FileText, FolderOpen, Upload
 } from 'lucide-react'
 import './island.css'
 
@@ -24,7 +24,7 @@ type Tab =
 type PowerMode = 'best' | 'performance' | 'balanced' | 'saver'
 
 const PILL_W = 220; const PILL_H = 36
-const EXP_W  = 500; const EXP_H  = 256
+const EXP_W  = 500; const EXP_H  = 220
 
 const ACCENTS = ['#d8b4fe', '#f472b6', '#60a5fa', '#34d399']
 
@@ -34,6 +34,7 @@ export const Island: React.FC = () => {
   const [accentIdx]                 = useState(0)
   const [ambientBg,  setAmbientBg]  = useState(() => localStorage.getItem('ln_ambient_bg') === '1')
   const [media,      setMedia]      = useState<MediaInfo | null>(null)
+  const [artColor,   setArtColor]   = useState('#d8b4fe')
 
   // Controls state
   const [volume,     setVolumeVal]  = useState(75)
@@ -65,14 +66,55 @@ export const Island: React.FC = () => {
   const [ramHist,      setRamHist]      = useState<number[]>([72, 74, 75, 76, 78, 79, 80, 80])
   const [weatherText,  setWeatherText]  = useState('No connection right no...')
 
-  // Clipboard & Notifications
-  const [clipItems, setClipItems] = useState<string[]>([])
-  const [notifs,    setNotifs]    = useState<{ title: string; body: string; time: string }[]>([])
+  // Clipboard, Notifications & Quick Links
+  type ClipItem = { key: string; type: 'text' | 'image'; text?: string; dataUrl?: string; width?: number; height?: number; time: string }
+  const [clipItems, setClipItems] = useState<ClipItem[]>([])
+  const [copiedClipKey, setCopiedClipKey] = useState<string | null>(null)
+  const [notifs,    setNotifs]    = useState<{ app?: string; title: string; body: string; time: string }[]>([])
+  const [liveNotif, setLiveNotif] = useState<{ app?: string; title: string; body: string } | null>(null)
+  const [unreadNotif, setUnreadNotif] = useState(false)
+  const liveNotifTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [quickLinks, setQuickLinks] = useState<{ name: string; url: string }[]>(() => {
+    try {
+      const saved = localStorage.getItem('ln_quick_links')
+      if (saved) return JSON.parse(saved)
+    } catch { /* ignore */ }
+    return [
+      { name: 'YouTube', url: 'https://youtube.com' },
+      { name: 'GitHub',  url: 'https://github.com' },
+      { name: 'Gmail',   url: 'https://mail.google.com' },
+      { name: 'Google',  url: 'https://google.com' },
+    ]
+  })
+  const [addingLink, setAddingLink] = useState(false)
+  const [newLinkName, setNewLinkName] = useState('')
+  const [newLinkUrl,  setNewLinkUrl]  = useState('')
+  const [shelfFiles, setShelfFiles] = useState<{ name: string; path: string }[]>(() => {
+    try {
+      const saved = localStorage.getItem('ln_file_shelf')
+      if (saved) return JSON.parse(saved)
+    } catch { /* ignore */ }
+    return []
+  })
+  const [dragOverShelf, setDragOverShelf] = useState(false)
+  const [copiedFile, setCopiedFile] = useState<string | null>(null)
+  const [filePreviews, setFilePreviews] = useState<Record<string, string>>({})
 
   const api         = (window as any).electronAPI
-  const accent      = ACCENTS[accentIdx]
-  const expandedRef = useRef(false)
-  const leaveTimer  = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const accent      = media?.albumArt ? artColor : ACCENTS[accentIdx]
+  const expandedRef        = useRef(false)
+  const leaveTimer         = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const controlCooldownRef = useRef(0)
+
+  // ── Extract dominant vibrant color from album art ──────────────────────
+  useEffect(() => {
+    if (!media?.albumArt) { setArtColor('#d8b4fe'); return }
+    let cancelled = false
+    extractArtColor(media.albumArt).then(col => {
+      if (!cancelled && col) setArtColor(col)
+    })
+    return () => { cancelled = true }
+  }, [media?.albumArt])
 
   // ── Hover expand / collapse (single container, no remount loop) ────────
   const doExpand = useCallback(() => {
@@ -97,6 +139,20 @@ export const Island: React.FC = () => {
   const handleMouseLeave = useCallback(() => {
     leaveTimer.current = setTimeout(() => { doCollapse() }, 320)
   }, [doCollapse])
+
+  const addPathsToShelf = useCallback((paths: string[]) => {
+    const clean = paths.filter(Boolean)
+    if (clean.length === 0) return
+    setShelfFiles(prev => {
+      const existing = new Set(prev.map(f => f.path))
+      const added = clean
+        .filter(p => !existing.has(p))
+        .map(p => ({ name: p.split(/[\\/]/).pop() || p, path: p }))
+      const next = [...added, ...prev].slice(0, 20)
+      localStorage.setItem('ln_file_shelf', JSON.stringify(next))
+      return next
+    })
+  }, [])
 
   // ── Resize BrowserWindow ───────────────────────────────────────────────
   useEffect(() => {
@@ -125,18 +181,54 @@ export const Island: React.FC = () => {
   // ── Media & Notification IPC listeners (never auto-open) ───────────────
   useEffect(() => {
     if (!api) return
-    api.onMediaPush?.((info: MediaInfo | null) => {
-      setMedia(info && info.title ? info : null)
+    const offMedia = api.onMediaPush?.((info: MediaInfo | null) => {
+      if (!info || !info.title) { setMedia(null); return }
+      setMedia(prev => {
+        const sameTrack = prev && prev.title === info.title
+        if (!sameTrack) return info
+        const inCooldown = Date.now() < controlCooldownRef.current
+        const syncedPos =
+          info.position > 0 && (Math.abs(info.position - prev.position) > 3 || !prev.isPlaying)
+            ? info.position
+            : prev.position
+        return {
+          ...info,
+          isPlaying: inCooldown ? prev.isPlaying : info.isPlaying,
+          position:  syncedPos,
+        }
+      })
     })
-    api.onVolumeChanged?.((v: number) => setVolumeVal(v))
-    api.onNotification?.((n: any) => {
+    const offVol = api.onVolumeChanged?.((v: number) => setVolumeVal(v))
+    const offNotif = api.onNotification?.((n: any) => {
       if (!n) return
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      setNotifs(prev => [{ title: n.title || 'Notification', body: n.body || '', time: now }, ...prev].slice(0, 12))
+      const item = { id: n.id, app: n.app || '', title: n.title || 'Notification', body: n.body || '', time: now }
+      setNotifs(prev => {
+        if (prev.some(p => (item.id && (p as any).id === item.id) || (p.title === item.title && p.body === item.body && p.time === item.time))) {
+          return prev
+        }
+        return [item, ...prev].slice(0, 15)
+      })
+      setUnreadNotif(true)
+      setLiveNotif({ app: item.app, title: item.title, body: item.body })
+      if (liveNotifTimer.current) clearTimeout(liveNotifTimer.current)
+      liveNotifTimer.current = setTimeout(() => setLiveNotif(null), 4500)
+    })
+    const offClip = api.onClipboardChanged?.((c: any) => {
+      if (!c) return
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      const key = c.type === 'image' ? `img:${c.dataUrl?.slice(0, 80)}:${c.dataUrl?.length}` : `txt:${c.text}`
+      setClipItems(prev => [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now }, ...prev.filter(x => x.key !== key)].slice(0, 12))
     })
     api.getCurrentMedia?.().then((info: MediaInfo | null) => {
       if (info && info.title) setMedia(info)
     })
+    return () => {
+      offMedia?.()
+      offVol?.()
+      offNotif?.()
+      offClip?.()
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -191,12 +283,25 @@ export const Island: React.FC = () => {
   // ── Clipboard refresh when Clipboard tab opens ─────────────────────────
   useEffect(() => {
     if (!expanded || tab !== 'clipboard') return
-    api?.readClipboard?.().then((txt: string) => {
-      if (txt && txt.trim()) {
-        setClipItems(prev => [txt, ...prev.filter(x => x !== txt)].slice(0, 8))
-      }
+    api?.readClipboard?.().then((c: any) => {
+      if (!c) return
+      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      const key = c.type === 'image' ? `img:${c.dataUrl?.slice(0, 80)}:${c.dataUrl?.length}` : `txt:${c.text}`
+      setClipItems(prev => [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now }, ...prev.filter(x => x.key !== key)].slice(0, 12))
     })
   }, [expanded, tab, api])
+
+  // ── Load file thumbnails/icons for File Shelf ──────────────────────────
+  useEffect(() => {
+    if (!api?.getFilePreview || shelfFiles.length === 0) return
+    shelfFiles.forEach(f => {
+      if (filePreviews[f.path]) return
+      api.getFilePreview(f.path).then((url: string) => {
+        if (url) setFilePreviews(prev => ({ ...prev, [f.path]: url }))
+      }).catch(() => {})
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shelfFiles, tab])
 
   // ── Cleanup camera stream on tab leave / collapse ──────────────────────
   useEffect(() => {
@@ -207,8 +312,27 @@ export const Island: React.FC = () => {
     }
   }, [expanded, tab])
 
+  // ── Live 1-second progress tick while playing ──────────────────────────
+  useEffect(() => {
+    if (!media?.isPlaying) return
+    const id = setInterval(() => {
+      setMedia(prev => {
+        if (!prev || !prev.isPlaying) return prev
+        const nextPos = prev.duration > 0 ? Math.min(prev.duration, prev.position + 1) : prev.position + 1
+        return { ...prev, position: nextPos }
+      })
+    }, 1000)
+    return () => clearInterval(id)
+  }, [media?.isPlaying])
+
   // ── Handlers ───────────────────────────────────────────────────────────
-  const handleControl    = useCallback((a: string) => api?.controlMedia?.(a), [api])
+  const handleControl = useCallback((a: string) => {
+    if (a === 'play' || a === 'pause') {
+      controlCooldownRef.current = Date.now() + 1800
+      setMedia(prev => prev ? { ...prev, isPlaying: a === 'play' } : prev)
+    }
+    api?.controlMedia?.(a)
+  }, [api])
   const handleVolume     = useCallback((v: number) => { setVolumeVal(v); setMuted(v === 0); api?.setVolume?.(v) }, [api])
   const handleBrightness = useCallback((v: number) => { setBrightVal(v); api?.setBrightness?.(v) }, [api])
   const handlePower      = useCallback((m: PowerMode) => { setPowerMode(m); api?.setPowerMode?.(m) }, [api])
@@ -287,6 +411,25 @@ export const Island: React.FC = () => {
         className={expanded ? 'island-panel' : 'island-pill'}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
+        onDragOver={e => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault()
+            setDragOverShelf(true)
+            if (!expandedRef.current) doExpand()
+            if (tab !== 'files') setTab('files')
+          }
+        }}
+        onDragLeave={() => setDragOverShelf(false)}
+        onDrop={e => {
+          e.preventDefault()
+          setDragOverShelf(false)
+          const files = Array.from(e.dataTransfer?.files ?? [])
+          const paths = files.map(f => api?.getPathForFile?.(f) || (f as any).path || '').filter(Boolean)
+          if (paths.length > 0) {
+            addPathsToShelf(paths)
+            setTab('files')
+          }
+        }}
         animate={{
           width:        expanded ? EXP_W : PILL_W,
           height:       expanded ? EXP_H : PILL_H,
@@ -329,7 +472,17 @@ export const Island: React.FC = () => {
               animate={{ opacity: 1, transition: { delay: 0.08, duration: 0.15 } }}
               exit={{ opacity: 0, transition: { duration: 0.08 } }}
             >
-              {media ? (
+              {liveNotif ? (
+                <div className="pill-media" onClick={() => { setTab('notifications'); setUnreadNotif(false); doExpand() }}>
+                  <div className="pill-art-placeholder" style={{ background: 'rgba(244, 114, 182, 0.2)', color: '#f472b6' }}>
+                    <Bell size={12} strokeWidth={2.2} />
+                  </div>
+                  <div className="pill-track-wrap">
+                    <span className="pill-track">{liveNotif.title}</span>
+                    {liveNotif.body && <span className="pill-artist">{liveNotif.body}</span>}
+                  </div>
+                </div>
+              ) : media ? (
                 <div className="pill-media">
                   {media.albumArt
                     ? <img className="pill-art" src={`data:image/jpeg;base64,${media.albumArt}`} alt="art" />
@@ -343,7 +496,11 @@ export const Island: React.FC = () => {
                     {[1,2,3,4,5,6].map(i => (
                       <div key={i}
                         className={`pill-bar${media.isPlaying ? ' playing' : ''}`}
-                        style={{ animationDelay: `${i * 0.08}s`, animationDuration: `${0.45 + (i % 3) * 0.14}s` }}
+                        style={{
+                          animationDelay: `${i * 0.08}s`,
+                          animationDuration: `${0.45 + (i % 3) * 0.14}s`,
+                          ...(media.isPlaying ? { background: accent } : {})
+                        }}
                       />
                     ))}
                   </div>
@@ -377,10 +534,13 @@ export const Island: React.FC = () => {
                     return (
                       <button key={id}
                         className={`tabbar-btn${active ? ' tabbar-active' : ''}`}
-                        onClick={() => setTab(id)}
+                        onClick={() => { setTab(id); if (id === 'notifications') setUnreadNotif(false) }}
                         title={title}
                       >
                         <Icon size={15} strokeWidth={active ? 2.2 : 1.75} />
+                        {id === 'notifications' && unreadNotif && !active && (
+                          <span className="tabbar-dot" style={{ background: '#f472b6', top: 3, right: 4, bottom: 'auto' }} />
+                        )}
                         {active && <span className="tabbar-dot" style={{ background: accent }} />}
                       </button>
                     )
@@ -453,7 +613,8 @@ export const Island: React.FC = () => {
 
                           {/* Wavy progress bar */}
                           <WavyProgress
-                            progress={media.duration > 0 ? Math.min(1, media.position / media.duration) : (media.isPlaying ? 0.18 : 0)}
+                            progress={media.duration > 0 ? Math.min(1, media.position / media.duration) : Math.min(0.95, media.position / 210)}
+                            playing={media.isPlaying}
                             accent={accent}
                             leftText={media.position > 0 ? fmtTime(media.position) : '0:00'}
                             rightText={media.duration > 0 ? `-${fmtTime(Math.max(0, media.duration - media.position))}` : '-0:00'}
@@ -633,9 +794,12 @@ export const Island: React.FC = () => {
                       ) : (
                         <div className="simple-list">
                           {notifs.map((n, i) => (
-                            <div key={i} className="simple-item">
-                              <span className="si-title">{n.title}</span>
-                              <span className="si-sub">{n.body || n.time}</span>
+                            <div key={i} className="notif-item">
+                              <div className="notif-top">
+                                <span className="notif-title">{n.title}</span>
+                                <span className="notif-time">{n.app ? `${n.app} · ` : ''}{n.time}</span>
+                              </div>
+                              {n.body && <span className="notif-body">{n.body}</span>}
                             </div>
                           ))}
                         </div>
@@ -648,16 +812,39 @@ export const Island: React.FC = () => {
                     <motion.div key="clipboard" className="simple-tab"
                       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                     >
-                      <div className="simple-header"><span>Clipboard</span></div>
+                      <div className="simple-header">
+                        <span>Clipboard</span>
+                        {clipItems.length > 0 && (
+                          <button className="simple-clear" onClick={() => setClipItems([])}><Trash2 size={13} /> Clear</button>
+                        )}
+                      </div>
                       {clipItems.length === 0 ? (
                         <div className="simple-empty"><Clipboard size={20} /><span>Clipboard is empty</span></div>
                       ) : (
                         <div className="simple-list">
-                          {clipItems.map((c, i) => (
-                            <button key={i} className="simple-item clickable" onClick={() => api?.writeClipboard?.(c)}>
-                              <span className="si-title">{c}</span>
-                              <Copy size={13} />
-                            </button>
+                          {clipItems.map((c) => (
+                            <div key={c.key}
+                              className={`simple-item clickable${c.type === 'image' ? ' clip-img-row' : ''}`}
+                              onClick={() => {
+                                api?.writeClipboard?.(c.type === 'image' ? { type: 'image', dataUrl: c.dataUrl } : c.text)
+                                setCopiedClipKey(c.key)
+                                setTimeout(() => setCopiedClipKey(p => p === c.key ? null : p), 1200)
+                              }}
+                              title="Click to copy to clipboard"
+                            >
+                              {c.type === 'image' && c.dataUrl ? (
+                                <>
+                                  <img src={c.dataUrl} alt="" className="clip-thumb" />
+                                  <div className="clip-img-meta">
+                                    <span className="si-title">Screenshot / Image</span>
+                                    <span className="si-sub">{c.width && c.height ? `${c.width}×${c.height} · ` : ''}{c.time}</span>
+                                  </div>
+                                </>
+                              ) : (
+                                <span className="si-title">{c.text}</span>
+                              )}
+                              <Copy size={13} style={copiedClipKey === c.key ? { color: '#34d399' } : undefined} />
+                            </div>
                           ))}
                         </div>
                       )}
@@ -670,24 +857,164 @@ export const Island: React.FC = () => {
                       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                     >
                       {tab === 'web' && (
-                        <>
-                          <div className="simple-header"><span>Quick Links</span></div>
-                          <div className="quick-grid">
-                            {[
-                              { name: 'YouTube', url: 'https://youtube.com' },
-                              { name: 'GitHub',  url: 'https://github.com'  },
-                              { name: 'Gmail',   url: 'https://mail.google.com' },
-                              { name: 'Google',  url: 'https://google.com'  },
-                            ].map(l => (
-                              <button key={l.name} className="quick-card" onClick={() => window.open(l.url, '_blank')}>
-                                <Globe size={15} /><span>{l.name}</span><ExternalLink size={12} />
-                              </button>
-                            ))}
+                        addingLink ? (
+                          <form className="quick-form" onSubmit={e => {
+                            e.preventDefault()
+                            const name = newLinkName.trim()
+                            let url = newLinkUrl.trim()
+                            if (!name || !url) return
+                            if (!/^https?:\/\//i.test(url)) url = `https://${url}`
+                            const next = [...quickLinks, { name, url }]
+                            setQuickLinks(next)
+                            localStorage.setItem('ln_quick_links', JSON.stringify(next))
+                            setNewLinkName(''); setNewLinkUrl(''); setAddingLink(false)
+                          }}>
+                            <div className="quick-form-head">
+                              <span>Add Quick Link</span>
+                              <button type="button" className="quick-cancel-btn" onClick={() => setAddingLink(false)}>Cancel</button>
+                            </div>
+                            <input className="quick-input" placeholder="Name (e.g. Reddit)"
+                              value={newLinkName} onChange={e => setNewLinkName(e.target.value)} autoFocus />
+                            <input className="quick-input" placeholder="URL (e.g. reddit.com)"
+                              value={newLinkUrl} onChange={e => setNewLinkUrl(e.target.value)} />
+                            <button type="submit" className="quick-save-btn">Save link</button>
+                          </form>
+                        ) : (
+                          <div className="quick-pill-grid">
+                            <button className="quick-pill-add" onClick={() => setAddingLink(true)} title="Add link">
+                              <Plus size={20} strokeWidth={1.8} />
+                              <span>Add link</span>
+                            </button>
+
+                            {quickLinks.map((l, idx) => {
+                              let host = ''
+                              try { host = new URL(l.url).hostname.replace(/^www\./, '') } catch { host = l.url }
+                              const fav = host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : ''
+                              return (
+                                <div key={`${l.name}-${idx}`} className="quick-pill-card"
+                                  onClick={() => api?.openExternal?.(l.url)}>
+                                  <div className="quick-pill-fav">
+                                    {fav
+                                      ? <img src={fav} alt="" className="quick-fav-img" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
+                                      : <Globe size={15} />}
+                                  </div>
+                                  <div className="quick-pill-txt">
+                                    <span className="quick-pill-name">{l.name}</span>
+                                    <span className="quick-pill-host">{host}</span>
+                                  </div>
+                                  <button className="quick-pill-del" title="Remove" onClick={e => {
+                                    e.stopPropagation()
+                                    const next = quickLinks.filter((_, i) => i !== idx)
+                                    setQuickLinks(next)
+                                    localStorage.setItem('ln_quick_links', JSON.stringify(next))
+                                  }}>
+                                    <Trash2 size={12} />
+                                  </button>
+                                  <span className="quick-pill-dot" />
+                                </div>
+                              )
+                            })}
                           </div>
-                        </>
+                        )
                       )}
                       {tab === 'files' && (
-                        <div className="simple-empty"><Folder size={22} /><span>Drop files here for quick shelf</span></div>
+                        <div className={`shelf-wrap${dragOverShelf ? ' drag-over' : ''}`}>
+                          <div className="simple-header">
+                            <span>File Shelf</span>
+                            <div className="shelf-actions">
+                              {shelfFiles.length > 0 && (
+                                <button className="simple-clear" onClick={() => {
+                                  setShelfFiles([])
+                                  localStorage.removeItem('ln_file_shelf')
+                                }}>
+                                  <Trash2 size={12} /> Clear
+                                </button>
+                              )}
+                              <button className="quick-add-btn" onClick={async () => {
+                                const picked: string[] = (await api?.pickFiles?.()) ?? []
+                                addPathsToShelf(picked)
+                              }}>
+                                <Plus size={12} /> Add file
+                              </button>
+                            </div>
+                          </div>
+
+                          {shelfFiles.length === 0 ? (
+                            <div className="shelf-dropzone" onClick={async () => {
+                              const picked: string[] = (await api?.pickFiles?.()) ?? []
+                              addPathsToShelf(picked)
+                            }}>
+                              <Upload size={20} strokeWidth={1.7} />
+                              <span>Drop files here for quick shelf</span>
+                              <span className="shelf-hint">or click to browse</span>
+                            </div>
+                          ) : (
+                            <div
+                              className="shelf-cards-row"
+                              onWheel={e => {
+                                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                                  e.currentTarget.scrollLeft += e.deltaY
+                                }
+                              }}
+                            >
+                              {shelfFiles.map((f, idx) => {
+                                const preview = filePreviews[f.path]
+                                const isImg = /\.(png|jpe?g|webp|gif|bmp|ico|jfif)$/i.test(f.name)
+                                const ext = f.name.includes('.') ? f.name.split('.').pop()?.toUpperCase() : ''
+                                return (
+                                  <div key={f.path} className="shelf-card"
+                                    draggable
+                                    onDragStart={e => {
+                                      e.preventDefault()
+                                      api?.startFileDrag?.(f.path)
+                                    }}
+                                    onClick={() => api?.openFile?.(f.path)}
+                                    title={`${f.name}\nClick to open · Drag out to send`}
+                                  >
+                                    <div className="shelf-card-actions">
+                                      <button
+                                        className={`shelf-act${copiedFile === f.path ? ' copied' : ''}`}
+                                        title="Copy file"
+                                        onClick={e => {
+                                          e.stopPropagation()
+                                          api?.copyFile?.(f.path)
+                                          setCopiedFile(f.path)
+                                          setTimeout(() => setCopiedFile(p => p === f.path ? null : p), 1400)
+                                        }}
+                                      >
+                                        <Copy size={11} />
+                                      </button>
+                                      <button className="shelf-act" title="Show in Explorer" onClick={e => {
+                                        e.stopPropagation()
+                                        api?.revealFile?.(f.path)
+                                      }}>
+                                        <FolderOpen size={11} />
+                                      </button>
+                                      <button className="shelf-act del" title="Remove" onClick={e => {
+                                        e.stopPropagation()
+                                        const next = shelfFiles.filter((_, i) => i !== idx)
+                                        setShelfFiles(next)
+                                        localStorage.setItem('ln_file_shelf', JSON.stringify(next))
+                                      }}>
+                                        <Trash2 size={11} />
+                                      </button>
+                                    </div>
+
+                                    <div className="shelf-card-preview">
+                                      {preview ? (
+                                        <img src={preview} alt="" className={isImg ? 'shelf-thumb-img' : 'shelf-thumb-ico'} />
+                                      ) : (
+                                        <FileText size={26} className="shelf-ico" />
+                                      )}
+                                      {!isImg && ext && <span className="shelf-ext">{ext}</span>}
+                                    </div>
+                                    <span className="shelf-card-name">{f.name}</span>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
                       )}
                       {tab === 'apps' && (
                         <div className="simple-empty"><Grip size={22} /><span>Use Launchpad from taskbar for all apps</span></div>
@@ -715,15 +1042,65 @@ function fmtTime(s: number): string {
   return `${m}:${Math.floor(s % 60).toString().padStart(2, '0')}`
 }
 
-const WavyProgress: React.FC<{ progress: number; accent: string; leftText: string; rightText: string }> = ({
-  progress, accent, leftText, rightText
+function extractArtColor(base64: string): Promise<string | null> {
+  return new Promise(resolve => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas')
+        c.width = 16; c.height = 16
+        const ctx = c.getContext('2d')
+        if (!ctx) { resolve(null); return }
+        ctx.drawImage(img, 0, 0, 16, 16)
+        const data = ctx.getImageData(0, 0, 16, 16).data
+        let bestScore = -1
+        let bestR = 216, bestG = 180, bestB = 254
+        let sumR = 0, sumG = 0, sumB = 0, count = 0
+
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i], g = data[i + 1], b = data[i + 2]
+          const max = Math.max(r, g, b), min = Math.min(r, g, b)
+          const l = (max + min) / 510
+          if (l < 0.12 || l > 0.92) continue
+          sumR += r; sumG += g; sumB += b; count++
+          const sat = max === min ? 0 : (max - min) / (1 - Math.abs(2 * l - 1)) / 255
+          const score = sat * 2.2 + (1 - Math.abs(l - 0.58))
+          if (score > bestScore) {
+            bestScore = score
+            bestR = r; bestG = g; bestB = b
+          }
+        }
+        if (bestScore < 0 && count > 0) {
+          bestR = Math.round(sumR / count)
+          bestG = Math.round(sumG / count)
+          bestB = Math.round(sumB / count)
+        }
+        // Ensure bright enough for dark notch + legible dark note icon on badge
+        const lum = (0.299 * bestR + 0.587 * bestG + 0.114 * bestB) / 255
+        if (lum < 0.45) {
+          const boost = 0.52 / Math.max(0.12, lum)
+          bestR = Math.min(245, Math.round(bestR * boost))
+          bestG = Math.min(245, Math.round(bestG * boost))
+          bestB = Math.min(245, Math.round(bestB * boost))
+        }
+        resolve(`rgb(${bestR}, ${bestG}, ${bestB})`)
+      } catch { resolve(null) }
+    }
+    img.onerror = () => resolve(null)
+    img.src = `data:image/jpeg;base64,${base64}`
+  })
+}
+
+const WavyProgress: React.FC<{ progress: number; playing: boolean; accent: string; leftText: string; rightText: string }> = ({
+  progress, playing, accent, leftText, rightText
 }) => {
-  const pct = Math.max(4, Math.min(98, progress * 100))
-  // Build SVG sine wave path across 0..500
-  const waveW = 500
+  const pct = Math.max(0, Math.min(99, progress * 100))
+  // Exact 20px period across 520px (26 cycles) so CSS translateX(-20px) loops seamlessly
+  const period = 20
+  const waveW = 520
   const pts: string[] = []
-  for (let x = 0; x <= waveW; x += 4) {
-    const y = 8 + Math.sin(x * 0.22) * 4.5
+  for (let x = 0; x <= waveW; x += 2) {
+    const y = 6 + Math.sin((x / period) * Math.PI * 2) * 2.4
     pts.push(`${x === 0 ? 'M' : 'L'}${x},${y.toFixed(1)}`)
   }
   const wavePath = pts.join(' ')
@@ -731,8 +1108,8 @@ const WavyProgress: React.FC<{ progress: number; accent: string; leftText: strin
     <div className="wavy-wrap">
       <div className="wavy-bar">
         <div className="wavy-played" style={{ width: `${pct}%` }}>
-          <svg viewBox={`0 0 ${waveW} 16`} preserveAspectRatio="none" className="wavy-svg">
-            <path d={wavePath} fill="none" stroke={accent} strokeWidth="2.4" strokeLinecap="round" />
+          <svg viewBox={`0 0 ${waveW} 12`} preserveAspectRatio="none" className={`wavy-svg${playing ? ' playing' : ''}`}>
+            <path d={wavePath} fill="none" stroke={accent} strokeWidth="2" strokeLinecap="round" />
           </svg>
         </div>
         <div className="wavy-thumb" />
