@@ -86,6 +86,8 @@ export class WindowManager {
     win.setVisibleOnAllWorkspaces(true)
     win.setAlwaysOnTop(true, 'screen-saver')
 
+    win.removeMenu()
+
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
       win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/taskbar/index.html`)
     } else {
@@ -201,6 +203,8 @@ export class WindowManager {
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true)
 
+    win.removeMenu()
+
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
       win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/island/index.html`)
     } else {
@@ -305,6 +309,8 @@ export class WindowManager {
       }
     })
 
+    win.removeMenu()
+
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
       win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/controls/index.html`)
     } else {
@@ -323,11 +329,22 @@ export class WindowManager {
       return this.windows.settings
     }
 
+    const { x: waX, y: waY, width: waW, height: waH } = screen.getPrimaryDisplay().workArea
+    const w = 1020
+    const h = 700
     const win = new BrowserWindow({
-      width: 800,
-      height: 600,
+      width: w,
+      height: h,
+      x: Math.round(waX + (waW - w) / 2),
+      y: Math.round(waY + (waH - h) / 2) + 45,
+      minWidth: 840,
+      minHeight: 580,
       title: 'LiquidNotch Settings',
-      frame: true,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      autoHideMenuBar: true,
+      hasShadow: false,
       alwaysOnTop: false,
       resizable: true,
       webPreferences: {
@@ -337,6 +354,8 @@ export class WindowManager {
         sandbox: false
       }
     })
+
+    win.removeMenu()
 
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
       win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/settings/index.html`)
@@ -380,6 +399,8 @@ export class WindowManager {
     win.setOpacity(0)
     win.setIgnoreMouseEvents(true)
     win.showInactive()
+    win.removeMenu()
+
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
       win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/launchpad/index.html`)
     } else {
@@ -480,6 +501,8 @@ export class WindowManager {
       }
     })
     win.setAlwaysOnTop(true, 'screen-saver')
+    win.removeMenu()
+
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
       await win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}/focus/index.html?mins=${mins}&sec=${secLeft}`)
     } else {

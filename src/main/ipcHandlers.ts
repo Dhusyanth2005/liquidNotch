@@ -41,6 +41,8 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   ipcMain.handle('audio:setDefault', (_e, id: string) => native.setDefaultAudioDevice(id))
   ipcMain.handle('mic:getMute', () => native.getMicMuted())
   ipcMain.handle('mic:setMute', (_e, muted: boolean) => native.setMicMuted(muted))
+  ipcMain.handle('system:openQuickSettings', () => native.openWindowsQuickSettings())
+  ipcMain.handle('system:openNotificationCenter', () => native.openWindowsNotificationCenter())
 
   // ─── Brightness ────────────────────────────────────────────────────────────
   ipcMain.handle('brightness:get', () => native.getBrightness())
@@ -141,7 +143,7 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
 
   // ─── Windows ───────────────────────────────────────────────────────────────
   ipcMain.handle('window:toggleControls', () => wm.toggleControls())
-  ipcMain.handle('window:openSettings',   () => wm.createSettingsWindow())          // our own settings
+  ipcMain.handle('window:openSettings',   async () => { await wm.createSettingsWindow() })          // our own settings
   ipcMain.handle('window:toggleLaunchpad', () => wm.toggleLaunchpad())
   ipcMain.handle('window:closeLaunchpad',  () => wm.closeLaunchpad())
   ipcMain.handle('launchpad:apps',   () => native.getInstalledApps())

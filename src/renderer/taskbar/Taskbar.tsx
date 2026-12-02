@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { Wifi, WifiOff, Volume2, VolumeX, Battery, BatteryCharging, Bell } from 'lucide-react'
 import { AppIcon } from './AppIcon'
 
 export interface AppInfo {
@@ -25,15 +26,46 @@ export const Taskbar: React.FC = () => {
   const [binIcon, setBinIcon] = useState('')
   const [visible, setVisible] = useState(false)
   const [time, setTime] = useState('')
+  const [dateStr, setDateStr] = useState('')
+  const [wifiConnected, setWifiConnected] = useState(true)
+  const [volLevel, setVolLevel] = useState(75)
+  const [batInfo, setBatInfo] = useState<{ percentage: number; isCharging: boolean }>({ percentage: 100, isCharging: false })
   const api = (window as any).electronAPI
 
-  // ── Clock ─────────────────────────────────────────────────────────────
+  // ── Clock & Date ──────────────────────────────────────────────────────
   useEffect(() => {
-    const update = () => setTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+    const update = () => {
+      const now = new Date()
+      setTime(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }))
+      const dd = String(now.getDate()).padStart(2, '0')
+      const mm = String(now.getMonth() + 1).padStart(2, '0')
+      const yyyy = now.getFullYear()
+      setDateStr(`${dd}-${mm}-${yyyy}`)
+    }
     update()
     const id = setInterval(update, 1000)
     return () => clearInterval(id)
   }, [])
+
+  // ── Refresh tray status icons on mount & when taskbar becomes visible ─
+  useEffect(() => {
+    if (!api) return
+    const refreshStatus = () => {
+      Promise.all([
+        api.getWifiStatus?.(),
+        api.getVolume?.(),
+        api.getBattery?.()
+      ]).then(([w, v, b]) => {
+        if (w != null) setWifiConnected(!!w.connected)
+        if (v != null) setVolLevel(Number(v))
+        if (b != null) setBatInfo({ percentage: Number(b.percentage ?? 100), isCharging: !!b.isCharging })
+      }).catch(() => {})
+    }
+    refreshStatus()
+    if (!visible) return
+    const id = setInterval(refreshStatus, 5000)
+    return () => clearInterval(id)
+  }, [visible, api])
 
   // ── Load pinned list, metadata & Recycle Bin icon once ─────────────────
   useEffect(() => {
@@ -221,8 +253,36 @@ export const Taskbar: React.FC = () => {
           )}
         </motion.button>
 
-        {/* Clock */}
-        <span className="taskbar-time">{time}</span>
+        {/* Wi-Fi + Speaker + Battery → Windows Quick Settings (Win + A) */}
+        <button
+          className="tray-status-btn"
+          onClick={() => api?.openQuickSettings?.()}
+          title="Quick Settings (Win + A)"
+        >
+          {wifiConnected
+            ? <Wifi size={14} strokeWidth={2} />
+            : <WifiOff size={14} strokeWidth={2} className="tray-icon-warn" />}
+          {volLevel <= 0 ? <VolumeX size={14} strokeWidth={2} /> : <Volume2 size={14} strokeWidth={2} />}
+          <span className="tray-bat-wrap">
+            {batInfo.isCharging
+              ? <BatteryCharging size={15} strokeWidth={2} className="tray-icon-charging" />
+              : <Battery size={15} strokeWidth={2} />}
+            <span className="tray-bat-pct">{Math.round(batInfo.percentage)}%</span>
+          </span>
+        </button>
+
+        {/* Date, Time & Notification Bell → Windows Notification Center (Win + N) */}
+        <button
+          className="tray-datetime-btn"
+          onClick={() => api?.openNotificationCenter?.()}
+          title="Notifications & Calendar (Win + N)"
+        >
+          <div className="tray-dt-stack">
+            <span className="tray-time">{time}</span>
+            <span className="tray-date">{dateStr}</span>
+          </div>
+          <Bell size={14} strokeWidth={2} className="tray-bell" />
+        </button>
       </motion.div>
     </div>
   )

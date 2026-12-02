@@ -26,6 +26,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getRecycleBinIcon: () => ipcRenderer.invoke('system:recycleBinIcon'),
   toggleLaunchpad: () => ipcRenderer.invoke('window:toggleLaunchpad'),
   toggleControls: () => ipcRenderer.invoke('window:toggleControls'),
+  openQuickSettings: () => ipcRenderer.invoke('system:openQuickSettings'),
+  openNotificationCenter: () => ipcRenderer.invoke('system:openNotificationCenter'),
+  getWifiStatus: () => ipcRenderer.invoke('wifi:status'),
+  getVolume: () => ipcRenderer.invoke('volume:get'),
+  getBattery: () => ipcRenderer.invoke('battery:status'),
 
   // Push events from main
   onAppsUpdate: (cb: (apps: any[]) => void) => {

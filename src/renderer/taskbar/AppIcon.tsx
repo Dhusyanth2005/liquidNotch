@@ -130,17 +130,7 @@ export const AppIcon: React.FC<Props> = ({ app, running, onClick, onPin, onUnpin
           ) : (
             <div className="app-icon-placeholder"><FallbackIcon exe={app.exe} /></div>
           )}
-
-          {/* Pin badge */}
-          {app.isPinned && (
-            <div className="pin-badge" title="Pinned">
-              <Pin size={9} strokeWidth={2.4} color="#fff" />
-            </div>
-          )}
         </motion.button>
-
-        {/* Running dot indicator */}
-        {running && <div className="running-indicator" />}
       </motion.div>
 
       {/* Context menu */}

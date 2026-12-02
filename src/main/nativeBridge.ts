@@ -193,6 +193,22 @@ public class CoreAudioVol {
         System.Threading.Thread.Sleep(35);
         keybd_event(0xB3, 0, 3, UIntPtr.Zero);
     }
+    [DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls, string win);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT_T { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT_T lpRect);
+    public static void SendWinKeyCombo(byte vk) {
+        keybd_event(0x5B, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(25);
+        keybd_event(vk, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(25);
+        keybd_event(vk, 0, 2, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(25);
+        keybd_event(0x5B, 0, 2, UIntPtr.Zero);
+    }
     public static void SetDefaultEndpoint(string id) {
         try {
             if (string.IsNullOrEmpty(id)) return;
@@ -231,6 +247,8 @@ function ensureControlWorker(): ReturnType<typeof spawn> | null {
   const script = `
 $ErrorActionPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+Add-Type -AssemblyName UIAutomationClient 2>$null
+Add-Type -AssemblyName UIAutomationTypes 2>$null
 Add-Type -TypeDefinition @'
 ${CORE_AUDIO_VOL_CS}
 '@ -IgnoreWarnings 2>$null
@@ -311,6 +329,84 @@ function Set-NightLightState($on) {
     } catch {}
 }
 
+function Find-OverflowWin {
+    $ov = [CoreAudioVol]::FindWindow('TopLevelWindowForOverflowXamlIsland', $null)
+    if ($ov -eq [IntPtr]::Zero) { $ov = [CoreAudioVol]::FindWindow('NotifyIconOverflowWindow', $null) }
+    return $ov
+}
+
+function Invoke-TrayChevron($tray) {
+    try {
+        $el = [System.Windows.Automation.AutomationElement]::FromHandle($tray)
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+        foreach ($b in $el.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+            $nm = $b.Current.Name
+            $aid = $b.Current.AutomationId
+            if ($nm -match 'hidden|overflow' -or $aid -match 'SystemTray|Chevron') {
+                $pat = $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                if ($pat) { $pat.Invoke(); return $true }
+            }
+        }
+    } catch {}
+    return $false
+}
+
+function Open-WinTrayOverflow($arg) {
+    try {
+        $parts = ($arg -split ',')
+        $ax = if ($parts.Count -ge 2) { [int]$parts[0] } else { [int]([CoreAudioVol]::GetSystemMetrics(0) / 2) }
+        $ay = if ($parts.Count -ge 2) { [int]$parts[1] } else { [CoreAudioVol]::GetSystemMetrics(1) - 70 }
+
+        $ov = Find-OverflowWin
+        if ($ov -ne [IntPtr]::Zero -and [CoreAudioVol]::IsWindowVisible($ov)) {
+            [CoreAudioVol]::ShowWindow($ov, 0) | Out-Null
+            return
+        }
+        $tray = [CoreAudioVol]::FindWindow('Shell_TrayWnd', $null)
+        if ($tray -eq [IntPtr]::Zero) { return }
+
+        # Try invoking without showing Shell_TrayWnd first
+        $ok = Invoke-TrayChevron $tray
+        $ov = [IntPtr]::Zero
+        for ($i = 0; $i -lt 8; $i++) {
+            Start-Sleep -Milliseconds 25
+            $cand = Find-OverflowWin
+            if ($cand -ne [IntPtr]::Zero -and [CoreAudioVol]::IsWindowVisible($cand)) { $ov = $cand; break }
+        }
+
+        # Only if Windows refused while hidden, briefly show without activating, invoke, and re-hide immediately
+        if ($ov -eq [IntPtr]::Zero) {
+            [CoreAudioVol]::ShowWindow($tray, 8) | Out-Null
+            Start-Sleep -Milliseconds 25
+            if (-not (Invoke-TrayChevron $tray)) {
+                [CoreAudioVol]::SendWinKeyCombo(0x42)
+                Start-Sleep -Milliseconds 50
+                [CoreAudioVol]::keybd_event(0x20, 0, 0, [UIntPtr]::Zero)
+                [CoreAudioVol]::keybd_event(0x20, 0, 2, [UIntPtr]::Zero)
+            }
+            for ($i = 0; $i -lt 10; $i++) {
+                Start-Sleep -Milliseconds 25
+                $cand = Find-OverflowWin
+                if ($cand -ne [IntPtr]::Zero -and [CoreAudioVol]::IsWindowVisible($cand)) { $ov = $cand; break }
+            }
+            [CoreAudioVol]::ShowWindow($tray, 0) | Out-Null
+            [CoreAudioVol]::SetWindowPos($tray, [IntPtr]::Zero, 0, 9999, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010) | Out-Null
+        }
+
+        if ($ov -ne [IntPtr]::Zero) {
+            $sw = [CoreAudioVol]::GetSystemMetrics(0)
+            $r = New-Object CoreAudioVol+RECT_T
+            if ([CoreAudioVol]::GetWindowRect($ov, [ref]$r)) {
+                $w = [Math]::Max(120, $r.Right - $r.Left)
+                $h = [Math]::Max(80, $r.Bottom - $r.Top)
+                $tx = [Math]::Max(8, [Math]::Min($sw - $w - 8, [int]($ax - ($w / 2))))
+                $ty = [Math]::Max(8, [int]($ay - $h - 14))
+                [CoreAudioVol]::SetWindowPos($ov, [IntPtr](-1), $tx, $ty, 0, 0, 0x0001 -bor 0x0040) | Out-Null
+            }
+        }
+    } catch {}
+}
+
 while (($line = [Console]::In.ReadLine()) -ne $null) {
     $line = $line.Trim()
     if (-not $line) { continue }
@@ -331,9 +427,12 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
             Pause-PlayingBeforeBt
             Set-RadioState 'Bluetooth' ($arg -eq '1')
         }
-        'NL'    { Set-NightLightState ($arg -eq '1') }
-        'ADEV'  { [CoreAudioVol]::SetDefaultEndpoint($arg) }
-        'MMUTE' { [CoreAudioVol]::SetMicMute($arg -eq '1') }
+        'NL'      { Set-NightLightState ($arg -eq '1') }
+        'ADEV'    { [CoreAudioVol]::SetDefaultEndpoint($arg) }
+        'MMUTE'   { [CoreAudioVol]::SetMicMute($arg -eq '1') }
+        'WINA'    { [CoreAudioVol]::SendWinKeyCombo(0x41) }
+        'WINN'    { [CoreAudioVol]::SendWinKeyCombo(0x4E) }
+        'WINTRAY' { Open-WinTrayOverflow $arg }
     }
 }
 `
@@ -761,10 +860,16 @@ public class TBHide {
     [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string w);
     [DllImport("user32.dll")] public static extern bool   ShowWindow(IntPtr h, int n);
     [DllImport("user32.dll")] public static extern bool   SetWindowPos(IntPtr h, IntPtr i, int x,int y,int cx,int cy, uint f);
+    [DllImport("user32.dll")] public static extern int    GetWindowLong(IntPtr h, int idx);
+    [DllImport("user32.dll")] public static extern int    SetWindowLong(IntPtr h, int idx, int val);
+    [DllImport("user32.dll")] public static extern bool   SetLayeredWindowAttributes(IntPtr h, uint k, byte a, uint f);
 }
 '@ -IgnoreWarnings 2>\$null
 function Hide-Tray(\$h) {
     if (\$h -eq [IntPtr]::Zero) { return }
+    \$ex = [TBHide]::GetWindowLong(\$h, -20)
+    [TBHide]::SetWindowLong(\$h, -20, \$ex -bor 0x80000 -bor 0x20) | Out-Null
+    [TBHide]::SetLayeredWindowAttributes(\$h, 0, 0, 2) | Out-Null
     [TBHide]::ShowWindow(\$h, 0) | Out-Null
     # Also move off-screen as belt-and-suspenders
     [TBHide]::SetWindowPos(\$h, [IntPtr]::Zero, 0, 9999, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010) | Out-Null
@@ -789,10 +894,16 @@ public class TBShow {
     [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string w);
     [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string w);
     [DllImport("user32.dll")] public static extern bool   ShowWindow(IntPtr h, int n);
+    [DllImport("user32.dll")] public static extern int    GetWindowLong(IntPtr h, int idx);
+    [DllImport("user32.dll")] public static extern int    SetWindowLong(IntPtr h, int idx, int val);
+    [DllImport("user32.dll")] public static extern bool   SetLayeredWindowAttributes(IntPtr h, uint k, byte a, uint f);
 }
 '@ -IgnoreWarnings 2>\$null
 function Show-Tray(\$h) {
     if (\$h -eq [IntPtr]::Zero) { return }
+    [TBShow]::SetLayeredWindowAttributes(\$h, 0, 255, 2) | Out-Null
+    \$ex = [TBShow]::GetWindowLong(\$h, -20)
+    [TBShow]::SetWindowLong(\$h, -20, \$ex -band (-bnot (0x80000 -bor 0x20))) | Out-Null
     [TBShow]::ShowWindow(\$h, 1) | Out-Null
 }
 Show-Tray([TBShow]::FindWindow("Shell_TrayWnd", \$null))
@@ -821,11 +932,20 @@ public class TBGuard {
     [DllImport("user32.dll")] public static extern bool   IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool   ShowWindow(IntPtr h, int n);
     [DllImport("user32.dll")] public static extern bool   SetWindowPos(IntPtr h, IntPtr i, int x,int y,int cx,int cy, uint f);
+    [DllImport("user32.dll")] public static extern int    GetWindowLong(IntPtr h, int idx);
+    [DllImport("user32.dll")] public static extern int    SetWindowLong(IntPtr h, int idx, int val);
+    [DllImport("user32.dll")] public static extern bool   SetLayeredWindowAttributes(IntPtr h, uint k, byte a, uint f);
 }
 '@ -IgnoreWarnings 2>\$null
 function Guard-Tray(\$h) {
     if (\$h -eq [IntPtr]::Zero) { return }
+    \$ex = [TBGuard]::GetWindowLong(\$h, -20)
+    if ((\$ex -band 0x80020) -ne 0x80020) {
+        [TBGuard]::SetWindowLong(\$h, -20, \$ex -bor 0x80000 -bor 0x20) | Out-Null
+        [TBGuard]::SetLayeredWindowAttributes(\$h, 0, 0, 2) | Out-Null
+    }
     if ([TBGuard]::IsWindowVisible(\$h)) {
+        [TBGuard]::SetLayeredWindowAttributes(\$h, 0, 0, 2) | Out-Null
         [TBGuard]::ShowWindow(\$h, 0) | Out-Null
         [TBGuard]::SetWindowPos(\$h, [IntPtr]::Zero, 0, 9999, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010) | Out-Null
     }
@@ -837,7 +957,7 @@ while (\$true) {
         Guard-Tray(\$h)
         \$h = [TBGuard]::FindWindowEx([IntPtr]::Zero, \$h, "Shell_SecondaryTrayWnd", \$null)
     }
-    Start-Sleep -Milliseconds 250
+    Start-Sleep -Milliseconds 100
 }
 `
     const tmp = join(tmpdir(), `liquidnotch_tbguard_${Date.now()}.ps1`)
@@ -2034,6 +2154,16 @@ ${CORE_AUDIO_VOL_CS}
   setMicMuted(muted: boolean): void {
     sendControlCmd(muted ? 'MMUTE:1' : 'MMUTE:0')
   },
+  openWindowsQuickSettings(): void {
+    sendControlCmd('WINA:1')
+  },
+  openWindowsNotificationCenter(): void {
+    sendControlCmd('WINN:1')
+  },
+  openWindowsTrayOverflow(x?: number, y?: number): void {
+    const arg = (x != null && y != null) ? `${Math.round(x)},${Math.round(y)}` : '1'
+    sendControlCmd(`WINTRAY:${arg}`)
+  },
 
   // ── Pause playing music when Bluetooth radio or default audio device changes
   watchBluetoothTransition(onPaused: () => void): () => void {
@@ -2108,6 +2238,22 @@ public class BtAudioGuard {
         keybd_event(0xB3, 0, 1, UIntPtr.Zero);
         System.Threading.Thread.Sleep(35);
         keybd_event(0xB3, 0, 3, UIntPtr.Zero);
+    }
+    [DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls, string win);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT_T { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT_T lpRect);
+    public static void SendWinKeyCombo(byte vk) {
+        keybd_event(0x5B, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(25);
+        keybd_event(vk, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(25);
+        keybd_event(vk, 0, 2, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(25);
+        keybd_event(0x5B, 0, 2, UIntPtr.Zero);
     }
 }
 '@ -IgnoreWarnings 2>$null
