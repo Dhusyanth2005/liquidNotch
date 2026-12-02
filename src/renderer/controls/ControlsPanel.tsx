@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
 
 interface BatteryInfo { percentage: number; isCharging: boolean; timeRemaining: number }
@@ -49,14 +49,45 @@ export const ControlsPanel: React.FC = () => {
     return () => clearInterval(id)
   }, [api])
 
+  const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const volPendingRef = useRef<number | null>(null)
+  const briTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const briPendingRef = useRef<number | null>(null)
+
   const handleVolumeChange = useCallback((val: number) => {
-    setVolume(val)
-    api?.setVolume?.(val)
+    const clamped = Math.min(100, Math.max(0, Math.round(val)))
+    setVolume(clamped)
+    volPendingRef.current = clamped
+    if (!volTimerRef.current) {
+      api?.setVolume?.(clamped)
+      volPendingRef.current = null
+      volTimerRef.current = setTimeout(() => {
+        volTimerRef.current = null
+        if (volPendingRef.current !== null) {
+          const next = volPendingRef.current
+          volPendingRef.current = null
+          api?.setVolume?.(next)
+        }
+      }, 28)
+    }
   }, [api])
 
   const handleBrightnessChange = useCallback((val: number) => {
-    setBrightness(val)
-    api?.setBrightness?.(val)
+    const clamped = Math.min(100, Math.max(0, Math.round(val)))
+    setBrightness(clamped)
+    briPendingRef.current = clamped
+    if (!briTimerRef.current) {
+      api?.setBrightness?.(clamped)
+      briPendingRef.current = null
+      briTimerRef.current = setTimeout(() => {
+        briTimerRef.current = null
+        if (briPendingRef.current !== null) {
+          const next = briPendingRef.current
+          briPendingRef.current = null
+          api?.setBrightness?.(next)
+        }
+      }, 28)
+    }
   }, [api])
 
   const toggleWifi = useCallback(() => {

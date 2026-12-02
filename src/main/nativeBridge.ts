@@ -44,6 +44,327 @@ function runPSSync(script: string, timeoutMs = 6_000): string {
   }
 }
 
+function spawnPSWatcher(
+  tag: string,
+  script: string,
+  onLine: (line: string) => void | Promise<void>
+): () => void {
+  let stopped = false
+  let child: ReturnType<typeof spawn> | null = null
+  let tmpPath = ''
+  let restartTimer: ReturnType<typeof setTimeout> | null = null
+
+  const cleanupTmp = () => {
+    if (tmpPath) {
+      try { unlinkSync(tmpPath) } catch { }
+      tmpPath = ''
+    }
+  }
+
+  const start = () => {
+    if (stopped) return
+    tmpPath = join(tmpdir(), `liquidnotch_${tag}_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
+    writeFileSync(tmpPath, `\uFEFF${script}`, 'utf8')
+    child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmpPath],
+      { windowsHide: true }
+    )
+    let buf = ''
+    child.stdout?.on('data', (d: Buffer) => {
+      buf += d.toString('utf8')
+      let idx: number
+      while ((idx = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, idx).replace(/\r$/, '').trim()
+        buf = buf.slice(idx + 1)
+        if (line) void Promise.resolve(onLine(line)).catch(() => { })
+      }
+    })
+    child.on('close', () => {
+      cleanupTmp()
+      child = null
+      if (!stopped) restartTimer = setTimeout(start, 2000)
+    })
+    child.on('error', () => {
+      cleanupTmp()
+      child = null
+      if (!stopped) restartTimer = setTimeout(start, 3000)
+    })
+  }
+
+  start()
+
+  return () => {
+    stopped = true
+    if (restartTimer) clearTimeout(restartTimer)
+    try { child?.kill() } catch { }
+    cleanupTmp()
+  }
+}
+
+// ─── Persistent control worker (stdin-driven: zero process spawns per drag) ─
+
+const CORE_AUDIO_VOL_CS = `
+using System;
+using System.Runtime.InteropServices;
+[Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), ComImport]
+public class MMDevEnumVol {}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevEnumVol { int N1(); [PreserveSig] int GetDefaultAudioEndpoint(int df, int r, out IMMDevVol d); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevVol { [PreserveSig] int Activate(ref Guid iid, int cls, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAudioEndpointVol {
+    int RegisterControlChangeNotify(IntPtr p);
+    int UnregisterControlChangeNotify(IntPtr p);
+    int GetChannelCount(out uint pnChannelCount);
+    int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+    int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+    int GetMasterVolumeLevel(out float pfLevelDB);
+    int GetMasterVolumeLevelScalar(out float pfLevel);
+    int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+    int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+    int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+    int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+    int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+    int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+}
+[Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAudioMeterVol { [PreserveSig] int GetPeakValue(out float pk); }
+[Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9"), ComImport]
+public class PolicyConfigClientCtrl {}
+[Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IPolicyConfigCtrl {
+    int GetMixFormat(string pszDeviceName, IntPtr ppFormat);
+    int GetDeviceFormat(string pszDeviceName, int bDefault, IntPtr ppFormat);
+    int ResetDeviceFormat(string pszDeviceName);
+    int SetDeviceFormat(string pszDeviceName, IntPtr pEndpointFormat, IntPtr MixFormat);
+    int GetProcessingPeriod(string pszDeviceName, int bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
+    int SetProcessingPeriod(string pszDeviceName, IntPtr pmftPeriod);
+    int GetShareMode(string pszDeviceName, IntPtr pMode);
+    int SetShareMode(string pszDeviceName, IntPtr mode);
+    int GetPropertyValue(string pszDeviceName, int bFxStore, IntPtr key, IntPtr pv);
+    int SetPropertyValue(string pszDeviceName, int bFxStore, IntPtr key, IntPtr pv);
+    [PreserveSig] int SetDefaultEndpoint(string pszDeviceName, int role);
+    [PreserveSig] int SetEndpointVisibility(string pszDeviceName, int bVisible);
+}
+public class CoreAudioVol {
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    private static IMMDevVol GetDev() {
+        var e = (IMMDevEnumVol)(new MMDevEnumVol());
+        IMMDevVol dev;
+        if (e.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return null;
+        return dev;
+    }
+    private static IAudioEndpointVol GetEp(int flow) {
+        var e = (IMMDevEnumVol)(new MMDevEnumVol());
+        IMMDevVol dev;
+        if (e.GetDefaultAudioEndpoint(flow, 1, out dev) != 0 || dev == null) return null;
+        Guid iid = typeof(IAudioEndpointVol).GUID; object o;
+        if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0 || o == null) return null;
+        return o as IAudioEndpointVol;
+    }
+    private static IAudioEndpointVol GetEp() { return GetEp(0); }
+    public static bool GetMicMute() {
+        try {
+            var ep = GetEp(1); if (ep == null) return false;
+            bool muted = false; ep.GetMute(out muted);
+            return muted;
+        } catch { return false; }
+    }
+    public static void SetMicMute(bool mute) {
+        try {
+            var ep = GetEp(1); if (ep == null) return;
+            Guid g = Guid.Empty;
+            ep.SetMute(mute, ref g);
+        } catch {}
+    }
+    public static bool IsOutputActive() {
+        try {
+            var dev = GetDev(); if (dev == null) return false;
+            Guid iid = typeof(IAudioMeterVol).GUID; object o;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0 || o == null) return false;
+            float pk = 0; ((IAudioMeterVol)o).GetPeakValue(out pk);
+            return pk > 0.0001f;
+        } catch { return false; }
+    }
+    public static void SendPlayPauseKey() {
+        keybd_event(0xB3, 0, 1, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(35);
+        keybd_event(0xB3, 0, 3, UIntPtr.Zero);
+    }
+    public static void SetDefaultEndpoint(string id) {
+        try {
+            if (string.IsNullOrEmpty(id)) return;
+            var pc = (IPolicyConfigCtrl)(new PolicyConfigClientCtrl());
+            pc.SetDefaultEndpoint(id, 0);
+            pc.SetDefaultEndpoint(id, 1);
+            pc.SetDefaultEndpoint(id, 2);
+        } catch {}
+    }
+    public static int Get() {
+        try {
+            var ep = GetEp(); if (ep == null) return 50;
+            bool muted = false; ep.GetMute(out muted);
+            if (muted) return 0;
+            float lvl = 0; ep.GetMasterVolumeLevelScalar(out lvl);
+            return (int)Math.Round(lvl * 100.0f);
+        } catch { return 50; }
+    }
+    public static void Set(int pct) {
+        try {
+            var ep = GetEp(); if (ep == null) return;
+            Guid g = Guid.Empty;
+            float scalar = Math.Max(0.0f, Math.Min(1.0f, pct / 100.0f));
+            ep.SetMasterVolumeLevelScalar(scalar, ref g);
+            ep.SetMute(pct <= 0, ref g);
+        } catch {}
+    }
+}
+`
+
+let _ctrlChild: ReturnType<typeof spawn> | null = null
+let _ctrlTmp = ''
+
+function ensureControlWorker(): ReturnType<typeof spawn> | null {
+  if (_ctrlChild && !_ctrlChild.killed && _ctrlChild.stdin?.writable) return _ctrlChild
+  const script = `
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+Add-Type -TypeDefinition @'
+${CORE_AUDIO_VOL_CS}
+'@ -IgnoreWarnings 2>$null
+[Windows.Devices.Radios.Radio, Windows.Devices.Radios, ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioState, Windows.Devices.Radios, ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioAccessStatus, Windows.Devices.Radios, ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+$asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+})[0]
+function WinRTAwait($op, $T) {
+    $t = $asTaskM.MakeGenericMethod($T).Invoke($null, @($op))
+    if ($t.Wait(3500)) { return $t.Result }
+    return $null
+}
+WinRTAwait ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) | Out-Null
+$briMethods = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1
+$smtcMgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+
+function Pause-PlayingBeforeBt {
+    $paused = $false
+    try {
+        if (-not $smtcMgr) {
+            $script:smtcMgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+        }
+        if ($smtcMgr) {
+            foreach ($s in @($smtcMgr.GetSessions())) {
+                if (-not $s) { continue }
+                $pb = $s.GetPlaybackInfo()
+                if ($pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing) {
+                    WinRTAwait ($s.TryPauseAsync()) ([bool]) | Out-Null
+                    $paused = $true
+                }
+            }
+        }
+    } catch {}
+    if ($paused) { Start-Sleep -Milliseconds 150 }
+}
+
+function Set-RadioState($kind, $on) {
+    try {
+        $radios = WinRTAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+        if (-not $radios) { return }
+        $target = $radios | Where-Object { [string]$_.Kind -eq $kind } | Select-Object -First 1
+        if ($target) {
+            $st = if ($on) { [Windows.Devices.Radios.RadioState]::On } else { [Windows.Devices.Radios.RadioState]::Off }
+            WinRTAwait ($target.SetStateAsync($st)) ([Windows.Devices.Radios.RadioAccessStatus]) | Out-Null
+        }
+    } catch {}
+}
+
+function Set-NightLightState($on) {
+    try {
+        $p = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate\\windows.data.bluelightreduction.bluelightreductionstate'
+        if (-not (Test-Path $p)) { return }
+        $d = [byte[]](Get-ItemProperty -Path $p -Name Data).Data
+        if (-not $d -or $d.Length -lt 25) { return }
+        $isOn = ($d[23] -eq 0x10 -and $d[24] -eq 0x00)
+        if ($on -eq $isOn) { return }
+        if ($on) {
+            $n = New-Object byte[] ($d.Length + 2)
+            [Array]::Copy($d, 0, $n, 0, 23)
+            $n[23] = 0x10; $n[24] = 0x00
+            [Array]::Copy($d, 23, $n, 25, $d.Length - 23)
+            $n[18] = 0x15
+        } else {
+            $n = New-Object byte[] ($d.Length - 2)
+            [Array]::Copy($d, 0, $n, 0, 23)
+            [Array]::Copy($d, 25, $n, 23, $d.Length - 25)
+            $n[18] = 0x13
+        }
+        for ($i = 10; $i -le 14; $i++) {
+            if ($n[$i] -lt 0xFF) { $n[$i] = [byte]($n[$i] + 1); break }
+            $n[$i] = 0
+        }
+        Set-ItemProperty -Path $p -Name Data -Value $n -Type Binary
+    } catch {}
+}
+
+while (($line = [Console]::In.ReadLine()) -ne $null) {
+    $line = $line.Trim()
+    if (-not $line) { continue }
+    $idx = $line.IndexOf(':')
+    if ($idx -lt 1) { continue }
+    $cmd = $line.Substring(0, $idx)
+    $arg = $line.Substring($idx + 1)
+    switch ($cmd) {
+        'VOL'  { [CoreAudioVol]::Set([int]$arg) }
+        'BRI'  {
+            if (-not $briMethods) {
+                $briMethods = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1
+            }
+            if ($briMethods) { $briMethods.WmiSetBrightness(0, [int]$arg) | Out-Null }
+        }
+        'WIFI' { Set-RadioState 'WiFi' ($arg -eq '1') }
+        'BT'   {
+            Pause-PlayingBeforeBt
+            Set-RadioState 'Bluetooth' ($arg -eq '1')
+        }
+        'NL'    { Set-NightLightState ($arg -eq '1') }
+        'ADEV'  { [CoreAudioVol]::SetDefaultEndpoint($arg) }
+        'MMUTE' { [CoreAudioVol]::SetMicMute($arg -eq '1') }
+    }
+}
+`
+  _ctrlTmp = join(tmpdir(), `liquidnotch_ctrl_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
+  writeFileSync(_ctrlTmp, `\uFEFF${script}`, 'utf8')
+  const child = spawn(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', _ctrlTmp],
+    { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] }
+  )
+  child.on('close', () => {
+    try { if (_ctrlTmp) unlinkSync(_ctrlTmp) } catch { }
+    _ctrlTmp = ''
+    if (_ctrlChild === child) _ctrlChild = null
+  })
+  child.on('error', () => {
+    try { if (_ctrlTmp) unlinkSync(_ctrlTmp) } catch { }
+    _ctrlTmp = ''
+    if (_ctrlChild === child) _ctrlChild = null
+  })
+  _ctrlChild = child
+  return child
+}
+
+function sendControlCmd(cmd: string): void {
+  const child = ensureControlWorker()
+  try {
+    child?.stdin?.write(`${cmd}\n`)
+  } catch { /* ignore */ }
+}
+
 // ─── Electron icon cache ──────────────────────────────────────────────────────
 
 const _iconCache = new Map<string, string>()
@@ -299,8 +620,128 @@ export interface MediaInfo { title: string; artist: string; album: string; album
 export interface BatteryInfo { percentage: number; isCharging: boolean; timeRemaining: number }
 export interface WifiInfo { connected: boolean; ssid: string; signalStrength: number; enabled: boolean }
 export interface BtInfo { enabled: boolean; devices: { name: string; connected: boolean }[] }
+export interface AudioDeviceInfo { id: string; name: string; isDefault: boolean; peak: number; isPlaying: boolean }
 
 let _installedAppsCache: InstalledApp[] | null = null
+
+async function decodeRunningApps(trimmed: string, logCount = false): Promise<AppInfo[]> {
+  if (!trimmed || trimmed === '[]') return []
+  let raw: any[]
+  try {
+    const p = JSON.parse(trimmed)
+    raw = Array.isArray(p) ? p : [p]
+  } catch (err) {
+    console.error('[getRunningApps] JSON parse error:', err, trimmed.slice(0, 200))
+    return []
+  }
+  const decoded = raw
+    .map(a => ({
+      pid: Number(a.pid ?? 0),
+      hwnd: Number(a.hwnd ?? 0),
+      title: a.title ? Buffer.from(String(a.title), 'base64').toString('utf8') : '',
+      exe: a.exe ? Buffer.from(String(a.exe), 'base64').toString('utf8') : '',
+      winIcon: a.icon ? String(a.icon) : '',
+    }))
+    .filter(a => a.pid > 0 && a.hwnd > 0)
+
+  // Merge UWP apps regardless of process order:
+  // ApplicationFrameHost owns the visible clickable HWND,
+  // while the inner UWP process (e.g. SystemSettings.exe) owns the real icon.
+  const isFrameHost = (exe: string) => exe.toLowerCase().includes('applicationframehost')
+  const merged: typeof decoded = []
+  const consumedIndices = new Set<number>()
+
+  // Pass 1: resolve every ApplicationFrameHost window
+  for (let i = 0; i < decoded.length; i++) {
+    const item = decoded[i]
+    if (!isFrameHost(item.exe) || !item.title) continue
+    const tLow = item.title.trim().toLowerCase()
+    const matchIdx = decoded.findIndex((other, j) => {
+      if (j === i || consumedIndices.has(j) || isFrameHost(other.exe)) return false
+      const oTitle = other.title.trim().toLowerCase()
+      const oExe = other.exe.toLowerCase()
+      if (oTitle === tLow) return true
+      if (oTitle && (oTitle.includes(tLow) || tLow.includes(oTitle))) return true
+      if (tLow.includes('settings') && oExe.includes('systemsettings')) return true
+      return false
+    })
+    if (matchIdx !== -1) {
+      consumedIndices.add(matchIdx)
+      merged.push({
+        pid: item.pid,
+        hwnd: item.hwnd,             // visible ApplicationFrameWindow HWND
+        title: item.title,
+        exe: decoded[matchIdx].exe, // real app exe for icon
+        winIcon: decoded[matchIdx].winIcon || item.winIcon
+      })
+    } else {
+      merged.push(item)
+    }
+    consumedIndices.add(i)
+  }
+
+  // Pass 2: push all remaining non-consumed apps
+  for (let i = 0; i < decoded.length; i++) {
+    if (!consumedIndices.has(i)) merged.push(decoded[i])
+  }
+
+  const apps = await Promise.all(merged.map(async (a): Promise<AppInfo> => ({
+    pid: a.pid,
+    hwnd: a.hwnd,
+    title: a.title,
+    exe: a.exe,
+    icon: a.winIcon || await getElectronIcon(a.exe)
+  })))
+  if (logCount) {
+    console.log('[getRunningApps] count:', apps.length, apps.map(a => a.exe.split('\\').pop() || a.title))
+  }
+  return apps
+}
+
+async function parseMediaLine(out: string, sep = '~~SEP~~'): Promise<MediaInfo | null> {
+  if (!out || out === 'NULL') return null
+  const parts = out.split(sep)
+  let title = (parts[0]?.trim() ?? '')
+    .replace(/^(?:\s*(?:\(paused\)|\(playing\)|\(\d+\s*\/\s*\d+\)|[▶⏸⏹♫♪]))+\s*/i, '')
+    .replace(/\s*[-–—]\s*Feishin\s*$/i, '')
+    .trim()
+  if (!title) return null
+  let artist = (parts[1]?.trim() ?? '')
+    .replace(/\s*[-–—]\s*Feishin\s*$/i, '')
+    .trim()
+  if (!artist) {
+    const m = title.match(/^(.+?)\s+[-–—]\s+(.+)$/)
+    if (m) {
+      title = m[1].trim()
+      artist = m[2].trim()
+    }
+  }
+  const album = parts[2]?.trim() ?? ''
+  const isPlaying = parts[3]?.trim() === 'True'
+  let duration = parseInt(parts[4] ?? '0', 10) || 0
+  const position = parseInt(parts[5] ?? '0', 10) || 0
+  let albumArt: string | null = parts[6]?.replace(/\s+/g, '') || null
+
+  if (albumArt) {
+    const key = `${title}::${artist}`.toLowerCase()
+    if (_albumArtCache.size > 60) _albumArtCache.clear()
+    _albumArtCache.set(key, { art: albumArt, duration, ts: Date.now() })
+  } else {
+    const fb = await fetchAlbumArtFallback(title, artist, album)
+    albumArt = fb.art
+    if (duration === 0 && fb.duration > 0) duration = fb.duration
+  }
+
+  return {
+    title,
+    artist,
+    album,
+    albumArt,
+    isPlaying,
+    duration,
+    position
+  }
+}
 
 // ─── Native bridge ────────────────────────────────────────────────────────────
 
@@ -335,7 +776,7 @@ while (\$h -ne [IntPtr]::Zero) {
     \$h = [TBHide]::FindWindowEx([IntPtr]::Zero, \$h, "Shell_SecondaryTrayWnd", \$null)
 }
 `
-    runPSSync(script)
+    void runPS(script, 4000)
   },
 
   showWindowsTaskbar(): void {
@@ -362,6 +803,53 @@ while (\$h -ne [IntPtr]::Zero) {
 }
 `
     runPSSync(script)
+  },
+
+  /**
+   * Single persistent PowerShell watcher that compiles TBGuard ONCE and hides
+   * Shell_TrayWnd / Shell_SecondaryTrayWnd whenever Windows restores them
+   * (e.g. on Bluetooth/audio device connect/disconnect) with zero spawn overhead.
+   */
+  startTaskbarGuard(): () => void {
+    const script = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class TBGuard {
+    [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string w);
+    [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string w);
+    [DllImport("user32.dll")] public static extern bool   IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool   ShowWindow(IntPtr h, int n);
+    [DllImport("user32.dll")] public static extern bool   SetWindowPos(IntPtr h, IntPtr i, int x,int y,int cx,int cy, uint f);
+}
+'@ -IgnoreWarnings 2>\$null
+function Guard-Tray(\$h) {
+    if (\$h -eq [IntPtr]::Zero) { return }
+    if ([TBGuard]::IsWindowVisible(\$h)) {
+        [TBGuard]::ShowWindow(\$h, 0) | Out-Null
+        [TBGuard]::SetWindowPos(\$h, [IntPtr]::Zero, 0, 9999, 0, 0, 0x0001 -bor 0x0002 -bor 0x0010) | Out-Null
+    }
+}
+while (\$true) {
+    Guard-Tray([TBGuard]::FindWindow("Shell_TrayWnd", \$null))
+    \$h = [TBGuard]::FindWindow("Shell_SecondaryTrayWnd", \$null)
+    while (\$h -ne [IntPtr]::Zero) {
+        Guard-Tray(\$h)
+        \$h = [TBGuard]::FindWindowEx([IntPtr]::Zero, \$h, "Shell_SecondaryTrayWnd", \$null)
+    }
+    Start-Sleep -Milliseconds 250
+}
+`
+    const tmp = join(tmpdir(), `liquidnotch_tbguard_${Date.now()}.ps1`)
+    writeFileSync(tmp, `\uFEFF${script}`, 'utf8')
+    const child = spawn('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmp],
+      { windowsHide: true }
+    )
+    return () => {
+      try { child.kill() } catch { }
+      try { unlinkSync(tmp) } catch { }
+    }
   },
 
   // ── Running windows with real icons (EnumWindows) ───────────────────────
@@ -527,74 +1015,198 @@ if ($deduped.Count -eq 0) { Write-Output '[]'; exit }
 ConvertTo-Json -InputObject @($deduped) -Compress -Depth 2
 `
     const out = await runPS(script, 12_000)
-    const trimmed = (out ?? '').trim()
-    if (!trimmed || trimmed === '[]') return []
-    let raw: any[]
-    try { const p = JSON.parse(trimmed); raw = Array.isArray(p) ? p : [p] }
-    catch (err) {
-      console.error('[getRunningApps] JSON parse error:', err, trimmed.slice(0, 200))
-      return []
-    }
-    const decoded = raw
-      .map(a => ({
-        pid: Number(a.pid ?? 0),
-        hwnd: Number(a.hwnd ?? 0),
-        title: a.title ? Buffer.from(String(a.title), 'base64').toString('utf8') : '',
-        exe: a.exe ? Buffer.from(String(a.exe), 'base64').toString('utf8') : '',
-        winIcon: a.icon ? String(a.icon) : '',
-      }))
-      .filter(a => a.pid > 0 && a.hwnd > 0)
+    return decodeRunningApps((out ?? '').trim(), true)
+  },
 
-    // Merge UWP apps regardless of process order:
-    // ApplicationFrameHost owns the visible clickable HWND,
-    // while the inner UWP process (e.g. SystemSettings.exe) owns the real icon.
-    const isFrameHost = (exe: string) => exe.toLowerCase().includes('applicationframehost')
-    const merged: typeof decoded = []
-    const consumedIndices = new Set<number>()
+  watchRunningApps(onApps: (apps: AppInfo[]) => void): () => void {
+    const script = `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 
-    // Pass 1: resolve every ApplicationFrameHost window
-    for (let i = 0; i < decoded.length; i++) {
-      const item = decoded[i]
-      if (!isFrameHost(item.exe) || !item.title) continue
-      const tLow = item.title.trim().toLowerCase()
-      const matchIdx = decoded.findIndex((other, j) => {
-        if (j === i || consumedIndices.has(j) || isFrameHost(other.exe)) return false
-        const oTitle = other.title.trim().toLowerCase()
-        const oExe = other.exe.toLowerCase()
-        if (oTitle === tLow) return true
-        if (oTitle && (oTitle.includes(tLow) || tLow.includes(oTitle))) return true
-        if (tLow.includes('settings') && oExe.includes('systemsettings')) return true
-        return false
-      })
-      if (matchIdx !== -1) {
-        consumedIndices.add(matchIdx)
-        merged.push({
-          pid: item.pid,
-          hwnd: item.hwnd,             // visible ApplicationFrameWindow HWND
-          title: item.title,
-          exe: decoded[matchIdx].exe, // real app exe for icon
-          winIcon: decoded[matchIdx].winIcon || item.winIcon
-        })
-      } else {
-        merged.push(item)
-      }
-      consumedIndices.add(i)
+public class IconExtractor {
+    public delegate bool EnumWinProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWinProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+    [DllImport("user32.dll", EntryPoint="GetWindowLongW")] public static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+    [DllImport("user32.dll")] public static extern IntPtr FindWindow(string cls, string win);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+    [DllImport("user32.dll", EntryPoint="GetClassLongPtrW")] public static extern IntPtr GetClassLongPtr64(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll", EntryPoint="GetClassLongW")] public static extern uint GetClassLong32(IntPtr hWnd, int nIndex);
+
+    public static IntPtr GetClassIcon(IntPtr hWnd, int idx) {
+        if (IntPtr.Size == 8) return GetClassLongPtr64(hWnd, idx);
+        return new IntPtr(GetClassLong32(hWnd, idx));
     }
 
-    // Pass 2: push all remaining non-consumed apps
-    for (let i = 0; i < decoded.length; i++) {
-      if (!consumedIndices.has(i)) merged.push(decoded[i])
+    public static List<long[]> ListWindows() {
+        var res = new List<long[]>();
+        EnumWindows((h, l) => {
+            if (!IsWindowVisible(h)) return true;
+            if (GetWindowTextLength(h) == 0) return true;
+            var cls = new StringBuilder(128);
+            GetClassName(h, cls, 128);
+            string c = cls.ToString();
+            if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "Windows.UI.Core.CoreWindow") return true;
+            if (c != "CabinetWClass" && c != "ExploreWClass") {
+                if (GetWindow(h, 4) != IntPtr.Zero) return true;
+                int ex = GetWindowLong32(h, -20);
+                if ((ex & 0x80) != 0 && (ex & 0x40000) == 0) return true;
+                int cloaked = 0;
+                DwmGetWindowAttribute(h, 14, out cloaked, 4);
+                if (cloaked != 0) return true;
+            }
+            uint procId = 0;
+            GetWindowThreadProcessId(h, out procId);
+            res.Add(new long[] { (long)procId, h.ToInt64() });
+            return true;
+        }, IntPtr.Zero);
+        return res;
     }
 
-    const apps = await Promise.all(merged.map(async (a): Promise<AppInfo> => ({
-      pid: a.pid,
-      hwnd: a.hwnd,
-      title: a.title,
-      exe: a.exe,
-      icon: a.winIcon || await getElectronIcon(a.exe)
-    })))
-    console.log('[getRunningApps] count:', apps.length, apps.map(a => a.exe.split('\\').pop() || a.title))
-    return apps
+    public static string GetTitle(long hwndVal) {
+        var sb = new StringBuilder(512);
+        GetWindowText(new IntPtr(hwndVal), sb, 512);
+        return sb.ToString();
+    }
+
+    public static string GetIconBase64(long hwndVal) {
+        IntPtr hWnd = new IntPtr(hwndVal);
+        IntPtr hIcon = IntPtr.Zero;
+        SendMessageTimeout(hWnd, 0x007F, new IntPtr(1), IntPtr.Zero, 2, 100, out hIcon);
+        if (hIcon == IntPtr.Zero) SendMessageTimeout(hWnd, 0x007F, new IntPtr(2), IntPtr.Zero, 2, 100, out hIcon);
+        if (hIcon == IntPtr.Zero) SendMessageTimeout(hWnd, 0x007F, IntPtr.Zero, IntPtr.Zero, 2, 100, out hIcon);
+        if (hIcon == IntPtr.Zero) hIcon = GetClassIcon(hWnd, -14);
+        if (hIcon == IntPtr.Zero) hIcon = GetClassIcon(hWnd, -34);
+        if (hIcon == IntPtr.Zero) return "";
+        try {
+            using (Icon ic = Icon.FromHandle(hIcon))
+            using (Bitmap bmp = ic.ToBitmap())
+            using (MemoryStream ms = new MemoryStream()) {
+                bmp.Save(ms, ImageFormat.Png);
+                return Convert.ToBase64String(ms.ToArray());
+            }
+        } catch { return ""; }
+    }
+}
+'@ -IgnoreWarnings 2>$null
+
+$skip = 'TextInputHost','SearchHost','ShellExperienceHost','StartMenuExperienceHost','LockApp','LogonUI','ScreenClippingHost','Video.UI','msedgewebview2'
+$iconCache = @{}
+$lastSig = '__INIT__'
+
+while ($true) {
+    try {
+        $procMap = @{}
+        $sysSettingsPath = ''
+        foreach ($p in (Get-Process -ErrorAction SilentlyContinue)) {
+            $exe = ''
+            try { if ($p.Path) { $exe = $p.Path } } catch {}
+            $procMap[[long]$p.Id] = @{ name = $p.ProcessName; exe = $exe }
+            if ($p.ProcessName -eq 'SystemSettings' -and $exe) { $sysSettingsPath = $exe }
+        }
+
+        $items = @()
+        foreach ($pair in [IconExtractor]::ListWindows()) {
+            $procId = $pair[0]; $hwl = $pair[1]
+            $info = $procMap[$procId]
+            if (-not $info) { continue }
+            $pname = $info.name
+            if ($pname -in $skip) { continue }
+            $n = $pname.ToLower()
+            if ($n -like '*electron*' -or $n -like '*liquidnotch*') { continue }
+            $t = [IconExtractor]::GetTitle($hwl)
+            if ([string]::IsNullOrEmpty($t)) { continue }
+            $exe = if ($info.exe) { $info.exe } else { $pname }
+            if ($n -eq 'applicationframehost' -and $t.ToLower().Contains('settings') -and $sysSettingsPath) {
+                $exe = $sysSettingsPath
+            }
+            $tB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($t))
+            $eB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($exe))
+            $items += [PSCustomObject]@{ pid=$procId; hwnd=$hwl; title=$tB64; exe=$eB64; rawExe=$exe }
+        }
+        if (-not ($items | Where-Object { $_.rawExe -like '*explorer*' })) {
+            $expProc = Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object -First 1
+            $expPid = if ($expProc) { [long]$expProc.Id } else { [long]0 }
+            $expPath = if ($expProc -and $expProc.Path) { $expProc.Path } else { 'C:\\Windows\\explorer.exe' }
+            $cab = [IconExtractor]::FindWindow('CabinetWClass', $null)
+            if ($cab -ne [IntPtr]::Zero -and [IconExtractor]::IsWindowVisible($cab)) {
+                $st = [IconExtractor]::GetTitle($cab.ToInt64())
+                if (-not $st) { $st = 'File Explorer' }
+                $tB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($st))
+                $eB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($expPath))
+                $items += [PSCustomObject]@{ pid=$expPid; hwnd=$cab.ToInt64(); title=$tB64; exe=$eB64; rawExe=$expPath }
+            } else {
+                try {
+                    $sh = New-Object -ComObject Shell.Application
+                    $wins = @($sh.Windows())
+                    foreach ($sw in $wins) {
+                        $shw = [long]$sw.HWND
+                        if ($shw -le 0) { continue }
+                        $st = [string]$sw.LocationName
+                        if (-not $st) { $st = 'File Explorer' }
+                        $tB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($st))
+                        $eB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($expPath))
+                        $items += [PSCustomObject]@{ pid=$expPid; hwnd=$shw; title=$tB64; exe=$eB64; rawExe=$expPath }
+                        break
+                    }
+                } catch {}
+            }
+        }
+        $seen = @{}; $deduped = @(); $sigParts = @()
+        foreach ($it in $items) {
+            $k = if ($it.rawExe) { $it.rawExe.ToLower() } else { 'h' + $it.hwnd }
+            if ($seen[$k]) { continue }
+            $seen[$k] = 1
+            $sigParts += "$($it.hwnd)|$($it.title)"
+            if ($iconCache.ContainsKey($k)) {
+                $iconB64 = $iconCache[$k]
+            } else {
+                $iconB64 = [IconExtractor]::GetIconBase64($it.hwnd)
+                if (-not $iconB64 -and $it.rawExe -like '*\\WindowsApps\\*') {
+                    try {
+                        $dir = Split-Path $it.rawExe -Parent
+                        $logo = Get-ChildItem -Path $dir -Recurse -Filter '*Square44x44Logo*.png' -ErrorAction SilentlyContinue | Select-Object -First 1
+                        if (-not $logo) { $logo = Get-ChildItem -Path $dir -Recurse -Filter '*AppList*.png' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+                        if ($logo) { $iconB64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($logo.FullName)) }
+                    } catch {}
+                }
+                if ($iconCache.Count -gt 120) { $iconCache.Clear() }
+                $iconCache[$k] = $iconB64
+            }
+            $deduped += [PSCustomObject]@{ pid=$it.pid; hwnd=$it.hwnd; title=$it.title; exe=$it.exe; icon=$iconB64 }
+        }
+        $sig = $sigParts -join ';'
+        if ($sig -ne $lastSig) {
+            $lastSig = $sig
+            if ($deduped.Count -eq 0) {
+                Write-Output '[]'
+            } else {
+                Write-Output (ConvertTo-Json -InputObject @($deduped) -Compress -Depth 2)
+            }
+            [Console]::Out.Flush()
+        }
+    } catch {}
+    Start-Sleep -Milliseconds 1500
+}
+`
+    return spawnPSWatcher('apps', script, async (line) => {
+      const apps = await decodeRunningApps(line, false)
+      onApps(apps)
+    })
   },
 
   getAppIcon(_hwnd: number): string {
@@ -816,48 +1428,197 @@ try {
 } catch { Write-Output 'NULL' }
 `
     const out = await runPS(script, 12_000)
-    if (!out || out === 'NULL') return null
-    const parts = out.split(sep)
-    let title = (parts[0]?.trim() ?? '')
-      .replace(/^(?:\s*(?:\(paused\)|\(playing\)|\(\d+\s*\/\s*\d+\)|[▶⏸⏹♫♪]))+\s*/i, '')
-      .replace(/\s*[-–—]\s*Feishin\s*$/i, '')
-      .trim()
-    if (!title) return null
-    let artist = (parts[1]?.trim() ?? '')
-      .replace(/\s*[-–—]\s*Feishin\s*$/i, '')
-      .trim()
-    if (!artist) {
-      const m = title.match(/^(.+?)\s+[-–—]\s+(.+)$/)
-      if (m) {
-        title = m[1].trim()
-        artist = m[2].trim()
-      }
-    }
-    const album = parts[2]?.trim() ?? ''
-    const isPlaying = parts[3]?.trim() === 'True'
-    let duration = parseInt(parts[4] ?? '0', 10) || 0
-    const position = parseInt(parts[5] ?? '0', 10) || 0
-    let albumArt: string | null = parts[6]?.replace(/\s+/g, '') || null
+    return parseMediaLine(out, sep)
+  },
 
-    if (albumArt) {
-      const key = `${title}::${artist}`.toLowerCase()
-      if (_albumArtCache.size > 60) _albumArtCache.clear()
-      _albumArtCache.set(key, { art: albumArt, duration, ts: Date.now() })
-    } else {
-      const fb = await fetchAlbumArtFallback(title, artist, album)
-      albumArt = fb.art
-      if (duration === 0 && fb.duration > 0) duration = fb.duration
+  watchMedia(onMedia: (m: MediaInfo | null) => void): () => void {
+    const sep = '~~SEP~~'
+    const script = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), ComImport]
+public class MMDevEnumComW {}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevEnumW { int N1(); [PreserveSig] int GetDefaultAudioEndpoint(int df, int r, out IMMDevW d); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevW { [PreserveSig] int Activate(ref Guid iid, int cls, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessMgr2W { int N1(); int N2(); [PreserveSig] int GetSessionEnumerator(out IASessEnumW e); }
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessEnumW { [PreserveSig] int GetCount(out int c); [PreserveSig] int GetSession(int i, out IASessCtrlW s); }
+[Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessCtrlW { [PreserveSig] int GetState(out int st); }
+[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessCtrl2W {
+    [PreserveSig] int GetState(out int st);
+    int N1(); int N2(); int N3(); int N4(); int N5(); int N6(); int N7(); int N8();
+    [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    [PreserveSig] int GetProcessId(out uint pid);
+}
+[Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAMeterW { [PreserveSig] int GetPeakValue(out float pk); }
+public class AudioCheckW {
+    public static bool IsPlaying(string[] names) {
+        try {
+            var e = (IMMDevEnumW)(new MMDevEnumComW());
+            IMMDevW dev; if (e.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return false;
+            Guid iid = typeof(IASessMgr2W).GUID; object mo;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out mo) != 0 || mo == null) return false;
+            IASessEnumW se; if (((IASessMgr2W)mo).GetSessionEnumerator(out se) != 0 || se == null) return false;
+            int cnt; se.GetCount(out cnt);
+            for (int i = 0; i < cnt; i++) {
+                IASessCtrlW c; if (se.GetSession(i, out c) != 0 || c == null) continue;
+                int st = 0; c.GetState(out st); if (st != 1) continue;
+                var c2 = c as IASessCtrl2W; if (c2 == null) continue;
+                uint pid = 0; c2.GetProcessId(out pid); if (pid == 0) continue;
+                try {
+                    string pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+                    bool hit = false; foreach (var n in names) { if (pn.Contains(n)) { hit = true; break; } }
+                    if (!hit) continue;
+                    var m = c as IAMeterW;
+                    if (m != null) { float pk = 0; m.GetPeakValue(out pk); if (pk > 0.0001f) return true; }
+                    else return true;
+                } catch {}
+            }
+        } catch {}
+        return false;
     }
+}
+'@ -IgnoreWarnings 2>$null
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+[Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType=WindowsRuntime] | Out-Null
+$asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+})[0]
+function WinRTAwait($op, $T) {
+    $t = $asTaskM.MakeGenericMethod($T).Invoke($null, @($op))
+    if ($t.Wait(2500)) { return $t.Result }
+    return $null
+}
+function Read-Thumb($props) {
+    try {
+        if (-not $props.Thumbnail) { return '' }
+        $st = WinRTAwait ($props.Thumbnail.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
+        if (-not $st) { return '' }
+        $ns = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($st.GetInputStreamAt(0))
+        $ms = New-Object System.IO.MemoryStream
+        $ns.CopyTo($ms)
+        $b64 = if ($ms.Length -gt 0) { [Convert]::ToBase64String($ms.ToArray()) } else { '' }
+        $ms.Dispose(); $ns.Dispose(); $st.Dispose()
+        return $b64
+    } catch { return '' }
+}
 
-    return {
-      title,
-      artist,
-      album,
-      albumArt,
-      isPlaying,
-      duration,
-      position
+$mgr = $null
+$thumbCache = @{}
+
+while ($true) {
+    try {
+        if (-not $mgr) {
+            $mgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+        }
+        $sessions = if ($mgr) { @($mgr.GetSessions()) } else { @() }
+        $curr = if ($mgr) { $mgr.GetCurrentSession() } else { $null }
+        if ($curr) { $sessions = @($curr) + @($sessions | Where-Object { $_.SourceAppUserModelId -ne $curr.SourceAppUserModelId }) }
+
+        $best = $null
+        $bestSession = $null
+        $bestProps = $null
+        foreach ($s in $sessions) {
+            if (-not $s) { continue }
+            try {
+                $pb = $s.GetPlaybackInfo()
+                $isPlay = $pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing
+                $props = WinRTAwait ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+                $t = if ($props.Title) { $props.Title.Trim() } else { '' }
+                if (-not $t) { continue }
+                $a = if ($props.Artist) { $props.Artist.Trim() } else { '' }
+                $al = if ($props.AlbumTitle) { $props.AlbumTitle.Trim() } else { '' }
+                if ($isPlay) {
+                    $best = @{ t = $t; a = $a; al = $al; p = $true }
+                    $bestSession = $s
+                    $bestProps = $props
+                    break
+                }
+                if (-not $best) {
+                    $best = @{ t = $t; a = $a; al = $al; p = $false }
+                    $bestSession = $s
+                    $bestProps = $props
+                }
+            } catch {}
+        }
+
+        $dur = 0; $pos = 0; $art = ''
+        if ($best -and $bestSession) {
+            try {
+                $tl = $bestSession.GetTimelineProperties()
+                if ($tl) {
+                    $dur = [Math]::Max(0, [int]$tl.EndTime.TotalSeconds)
+                    $rawPos = $tl.Position.TotalSeconds
+                    if ($best.p -and $tl.LastUpdatedTime.Year -gt 2000 -and $dur -gt 0) {
+                        $elapsed = ([DateTimeOffset]::Now - $tl.LastUpdatedTime).TotalSeconds
+                        if ($elapsed -gt 0 -and $elapsed -lt 3600) {
+                            $rawPos = [Math]::Min($dur, $rawPos + $elapsed)
+                        }
+                    }
+                    $pos = [Math]::Max(0, [int]$rawPos)
+                }
+            } catch {}
+            $tk = ($best.t + '|' + $best.a).ToLower()
+            if ($thumbCache.ContainsKey($tk)) {
+                $art = $thumbCache[$tk]
+            } elseif ($bestProps) {
+                $art = Read-Thumb $bestProps
+                if ($art) {
+                    if ($thumbCache.Count -gt 30) { $thumbCache.Clear() }
+                    $thumbCache[$tk] = $art
+                }
+            }
+        }
+
+        # Fallback: if no SMTC session is actively playing, check Feishin window title + real Core Audio peak
+        if (-not $best -or -not $best.p) {
+            $feishinAudio = [AudioCheckW]::IsPlaying(@('feishin','mpv'))
+            $fp = Get-Process -Name 'Feishin' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -and $_.MainWindowTitle.Trim() -ne 'Feishin' } | Select-Object -First 1
+            if ($fp) {
+                $rawWt = $fp.MainWindowTitle.Trim()
+                $isFeishinPlay = $feishinAudio
+                $wt = $rawWt -replace '^(?:\s*(?:\(Paused\)|\(Playing\)|\[Paused\]|\[Playing\]|\(\d+\s*/\s*\d+\)|[▶⏸⏹♫♪]))+\s*', ''
+                $wt = $wt -replace '\s*[-–—]\s*Feishin\s*$', ''
+                if ($wt -and $wt -ne 'Feishin') {
+                    $parts = $wt -split '\s+[-–—]\s+', 2
+                    $ft = $parts[0].Trim()
+                    $fa = if ($parts.Count -gt 1) { $parts[1].Trim() } else { '' }
+                    $best = @{ t = $ft; a = $fa; al = ''; p = $isFeishinPlay }
+                    $dur = 0; $pos = 0; $art = ''
+                }
+            } elseif ($best -and $feishinAudio) {
+                $best.p = $true
+            }
+        }
+
+        if (-not $best) {
+            Write-Output 'NULL'
+        } else {
+            Write-Output ($best.t + '~~SEP~~' + $best.a + '~~SEP~~' + $best.al + '~~SEP~~' + $best.p + '~~SEP~~' + $dur + '~~SEP~~' + $pos + '~~SEP~~' + $art)
+        }
+        [Console]::Out.Flush()
+    } catch {
+        Write-Output 'NULL'
+        [Console]::Out.Flush()
     }
+    Start-Sleep -Milliseconds 1500
+}
+`
+    return spawnPSWatcher('media', script, async (line) => {
+      const m = await parseMediaLine(line, sep)
+      onMedia(m)
+    })
   },
 
   // ── Media control: try WinRT SMTC first, fall back to extended media key ───
@@ -935,14 +1696,35 @@ function WinRTAwait($op, $T) {
 $handled = $false
 try {
     $mgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-    $s = $mgr.GetCurrentSession()
-    if (-not $s) {
-        $all = @($mgr.GetSessions())
-        if ($all.Count -gt 0) { $s = $all[0] }
-    }
-    if ($s) {
-        $ok = WinRTAwait ($s.${method}()) ([bool])
-        if ($ok) { $handled = $true }
+    $all = if ($mgr) { @($mgr.GetSessions()) } else { @() }
+    if ('${action}' -eq 'pause') {
+        $anyPlaying = $false
+        foreach ($sess in $all) {
+            if (-not $sess) { continue }
+            $pb = $sess.GetPlaybackInfo()
+            if ($pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing) {
+                $anyPlaying = $true
+                WinRTAwait ($sess.TryPauseAsync()) ([bool]) | Out-Null
+                $handled = $true
+            }
+        }
+        # Already paused in SMTC: never fall back to toggle key 0xB3 (which would start playing!)
+        if (-not $anyPlaying -and $all.Count -gt 0) { $handled = $true }
+        if (-not $handled -and -not [AudioCheck]::IsPlaying(@('feishin','mpv','spotify','music','vlc','chrome','msedge','firefox'))) {
+            $handled = $true
+        }
+    } else {
+        $s = if ($mgr) { $mgr.GetCurrentSession() } else { $null }
+        if (-not $s -and $all.Count -gt 0) { $s = $all[0] }
+        if ($s) {
+            if ('${action}' -eq 'play') {
+                $ok = WinRTAwait ($s.TryPlayAsync()) ([bool])
+                if ($ok) { $handled = $true }
+            } else {
+                $ok = WinRTAwait ($s.${method}()) ([bool])
+                if ($ok) { $handled = $true }
+            }
+        }
     }
 } catch {}
 if (-not $handled) {
@@ -962,50 +1744,38 @@ public class MediaKeyExt { [DllImport("user32.dll")] public static extern void k
   mediaNext(): void  { void this.controlMedia('next') },
   mediaPrev(): void  { void this.controlMedia('prev') },
 
-  // ── Volume via Core Audio (winmm fallback) ────────────────────────────────
-  getVolume(): number {
-    const out = runPSSync(`
+  // ── Volume via Windows Core Audio (IAudioEndpointVolume) ──────────────────
+  async getVolume(): Promise<number> {
+    const out = await runPS(`
 Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public class WinVol { [DllImport("winmm.dll")] public static extern int waveOutGetVolume(IntPtr h, out uint v); public static int Get(){uint v=0;waveOutGetVolume(IntPtr.Zero,out v);return(int)Math.Round((v&0xFFFF)*100.0/65535.0);} }
+${CORE_AUDIO_VOL_CS}
 '@ -IgnoreWarnings 2>$null
-[WinVol]::Get()
-`)
+[CoreAudioVol]::Get()
+`, 4000)
     const n = parseInt(out, 10)
     return isNaN(n) ? 50 : Math.min(100, Math.max(0, n))
   },
 
   setVolume(level: number): void {
     const pct = Math.min(100, Math.max(0, Math.round(level)))
-    runPSSync(`
-Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public class WinVol2 { [DllImport("winmm.dll")] public static extern int waveOutSetVolume(IntPtr h, uint v); public static void Set(int p){uint v=(uint)(p*65535/100);waveOutSetVolume(IntPtr.Zero,v|(v<<16));} }
-'@ -IgnoreWarnings 2>$null
-[WinVol2]::Set(${pct})
-`)
+    sendControlCmd(`VOL:${pct}`)
   },
 
   // ── Brightness via WMI ────────────────────────────────────────────────────
-  getBrightness(): number {
-    const out = runPSSync(`
+  async getBrightness(): Promise<number> {
+    const out = await runPS(`
 try {
   $b=(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness -ErrorAction Stop|Select-Object -First 1).CurrentBrightness
   Write-Output $b
 } catch { Write-Output 80 }
-`)
+`, 4000)
     const n = parseInt(out, 10)
     return isNaN(n) ? 80 : Math.min(100, Math.max(0, n))
   },
 
   setBrightness(level: number): void {
     const pct = Math.min(100, Math.max(0, Math.round(level)))
-    runPSSync(`
-try {
-  $m=Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction Stop|Select-Object -First 1
-  $m.WmiSetBrightness(1,${pct})|Out-Null
-} catch {}
-`)
+    sendControlCmd(`BRI:${pct}`)
   },
 
   // ── Power mode via powercfg ───────────────────────────────────────────────
@@ -1038,13 +1808,13 @@ try {
   },
 
   // ── Battery via WMI ───────────────────────────────────────────────────────
-  getBattery(): BatteryInfo {
-    const out = runPSSync(`
+  async getBattery(): Promise<BatteryInfo> {
+    const out = await runPS(`
 $b=Get-WmiObject Win32_Battery -ErrorAction SilentlyContinue|Select-Object -First 1
 $pct=if($b){$b.EstimatedChargeRemaining}else{100}
 $charging=if($b){$b.BatteryStatus -eq 2}else{$true}
 Write-Output "$pct|$charging"
-`)
+`, 4000)
     const [p, c] = out.split('|')
     return {
       percentage: Math.min(100, Math.max(0, parseInt(p ?? '100', 10) || 100)),
@@ -1053,28 +1823,373 @@ Write-Output "$pct|$charging"
     }
   },
 
-  // ── Wi-Fi via netsh ───────────────────────────────────────────────────────
-  getWifiStatus(): WifiInfo {
-    const out = runPSSync(`
+  // ── Wi-Fi via WinRT Radio + netsh ─────────────────────────────────────────
+  async getWifiStatus(): Promise<WifiInfo> {
+    const out = await runPS(`
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+[Windows.Devices.Radios.Radio, Windows.Devices.Radios, ContentType=WindowsRuntime] | Out-Null
+$asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+})[0]
+$enabled = $true
+try {
+    $op = [Windows.Devices.Radios.Radio]::GetRadiosAsync()
+    $t = $asTaskM.MakeGenericMethod([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]).Invoke($null, @($op))
+    if ($t.Wait(2500)) {
+        $w = $t.Result | Where-Object { [string]$_.Kind -eq 'WiFi' } | Select-Object -First 1
+        if ($w) { $enabled = ([string]$w.State -eq 'On') }
+    }
+} catch {}
 $raw=netsh wlan show interfaces 2>$null
 $ssid=($raw|Select-String '^\\s+SSID\\s*:\\s*(.+)$'|Select-Object -First 1)
 $connected=($raw|Select-String 'State\\s*:\\s*connected'|Measure-Object).Count -gt 0
 $ssidVal=if($ssid){$ssid.Matches[0].Groups[1].Value.Trim()}else{''}
-Write-Output "$ssidVal|$connected"
-`)
-    const [ssid, conn] = out.split('|')
+Write-Output "$ssidVal|$connected|$enabled"
+`, 5000)
+    const [ssid, conn, en] = out.split('|')
     return {
       connected: conn?.trim() === 'True',
       ssid: ssid?.trim() ?? '',
       signalStrength: 75,
-      enabled: true
+      enabled: en?.trim() !== 'False'
     }
   },
-  setWifiEnabled(_: boolean): void { },
+  setWifiEnabled(enabled: boolean): void {
+    sendControlCmd(enabled ? 'WIFI:1' : 'WIFI:0')
+  },
 
-  // ── Bluetooth stub ────────────────────────────────────────────────────────
-  getBluetoothStatus(): BtInfo { return { enabled: false, devices: [] } },
-  setBluetoothEnabled(_: boolean): void { },
+  // ── Bluetooth via WinRT Radio ─────────────────────────────────────────────
+  async getBluetoothStatus(): Promise<BtInfo> {
+    const out = await runPS(`
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+[Windows.Devices.Radios.Radio, Windows.Devices.Radios, ContentType=WindowsRuntime] | Out-Null
+$asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+})[0]
+$enabled = $false
+try {
+    $op = [Windows.Devices.Radios.Radio]::GetRadiosAsync()
+    $t = $asTaskM.MakeGenericMethod([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]).Invoke($null, @($op))
+    if ($t.Wait(2500)) {
+        $bt = $t.Result | Where-Object { [string]$_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+        if ($bt) { $enabled = ([string]$bt.State -eq 'On') }
+    }
+} catch {}
+Write-Output $enabled
+`, 5000)
+    return { enabled: out.trim() === 'True', devices: [] }
+  },
+  setBluetoothEnabled(enabled: boolean): void {
+    sendControlCmd(enabled ? 'BT:1' : 'BT:0')
+  },
+
+  // ── Night Light via Windows CloudStore registry ───────────────────────────
+  async getNightLight(): Promise<boolean> {
+    const out = await runPS(`
+try {
+    $p = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate\\windows.data.bluelightreduction.bluelightreductionstate'
+    if (Test-Path $p) {
+        $d = [byte[]](Get-ItemProperty -Path $p -Name Data).Data
+        if ($d -and $d.Length -ge 25 -and $d[23] -eq 0x10 -and $d[24] -eq 0x00) {
+            Write-Output 'True'; exit
+        }
+    }
+} catch {}
+Write-Output 'False'
+`, 3000)
+    return out.trim() === 'True'
+  },
+  setNightLight(enabled: boolean): void {
+    sendControlCmd(enabled ? 'NL:1' : 'NL:0')
+  },
+
+  // ── Audio devices (Core Audio endpoints + peak + PolicyConfig switch) ─────
+  async getAudioDevices(): Promise<{ speakers: AudioDeviceInfo[]; mics: AudioDeviceInfo[] }> {
+    const out = await runPS(`
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+[Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), ComImport]
+public class MMDevEnumL {}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevEnumL {
+    [PreserveSig] int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IMMDevCollL ppDevices);
+    [PreserveSig] int GetDefaultAudioEndpoint(int df, int r, out IMMDevL d);
+}
+[Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevCollL {
+    [PreserveSig] int GetCount(out uint pcDevices);
+    [PreserveSig] int Item(uint nDevice, out IMMDevL ppDevice);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevL {
+    [PreserveSig] int Activate(ref Guid iid, int cls, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+    [PreserveSig] int OpenPropertyStore(int stgmAccess, out IPropStoreL ppProperties);
+    [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+}
+[Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IPropStoreL {
+    [PreserveSig] int GetCount(out uint cProps);
+    [PreserveSig] int GetAt(uint iProp, out PROPERTYKEY_L pkey);
+    [PreserveSig] int GetValue(ref PROPERTYKEY_L key, out PROPVARIANT_L pv);
+}
+[StructLayout(LayoutKind.Sequential)]
+public struct PROPERTYKEY_L { public Guid fmtid; public uint pid; }
+[StructLayout(LayoutKind.Explicit)]
+public struct PROPVARIANT_L {
+    [FieldOffset(0)] public ushort vt;
+    [FieldOffset(8)] public IntPtr pwszVal;
+}
+[Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAMeterL { [PreserveSig] int GetPeakValue(out float pk); }
+
+public class AudioDevList {
+    public static List<string[]> List(int flow) {
+        var res = new List<string[]>();
+        try {
+            var e = (IMMDevEnumL)(new MMDevEnumL());
+            IMMDevL defDev; string defId = "";
+            if (e.GetDefaultAudioEndpoint(flow, 1, out defDev) == 0 && defDev != null) defDev.GetId(out defId);
+            IMMDevCollL coll;
+            if (e.EnumAudioEndpoints(flow, 1, out coll) != 0 || coll == null) return res;
+            uint cnt = 0; coll.GetCount(out cnt);
+            var pkName = new PROPERTYKEY_L { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 };
+            for (uint i = 0; i < cnt; i++) {
+                IMMDevL d; if (coll.Item(i, out d) != 0 || d == null) continue;
+                string id = ""; d.GetId(out id);
+                string name = id;
+                IPropStoreL ps;
+                if (d.OpenPropertyStore(0, out ps) == 0 && ps != null) {
+                    PROPVARIANT_L pv;
+                    if (ps.GetValue(ref pkName, out pv) == 0 && pv.vt == 31 && pv.pwszVal != IntPtr.Zero) {
+                        name = Marshal.PtrToStringUni(pv.pwszVal);
+                    }
+                }
+                float peak = 0;
+                try {
+                    Guid iid = typeof(IAMeterL).GUID; object mo;
+                    if (d.Activate(ref iid, 23, IntPtr.Zero, out mo) == 0 && mo != null) ((IAMeterL)mo).GetPeakValue(out peak);
+                } catch {}
+                res.Add(new string[] { id, name, (id == defId ? "1" : "0"), peak.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) });
+            }
+        } catch {}
+        return res;
+    }
+}
+'@ -IgnoreWarnings 2>$null
+$spk = @([AudioDevList]::List(0) | ForEach-Object { [PSCustomObject]@{ id=$_[0]; name=$_[1]; isDefault=($_[2] -eq '1'); peak=[double]$_[3] } })
+$mic = @([AudioDevList]::List(1) | ForEach-Object { [PSCustomObject]@{ id=$_[0]; name=$_[1]; isDefault=($_[2] -eq '1'); peak=[double]$_[3] } })
+ConvertTo-Json -InputObject @{ speakers=$spk; mics=$mic } -Compress -Depth 3
+`, 5000)
+    try {
+      const parsed = JSON.parse(out || '{}')
+      const norm = (arr: any[], sortByPlaying: boolean): AudioDeviceInfo[] => {
+        const seenIds = new Set<string>()
+        const seenNames = new Set<string>()
+        const list: AudioDeviceInfo[] = []
+        for (const d of (Array.isArray(arr) ? arr : [])) {
+          const id = String(d.id ?? '').trim()
+          const name = String(d.name ?? '').trim()
+          const nameKey = name.toLowerCase()
+          if (!id || !name || seenIds.has(id) || seenNames.has(nameKey)) continue
+          seenIds.add(id)
+          seenNames.add(nameKey)
+          const peak = Number(d.peak ?? 0)
+          list.push({ id, name, isDefault: Boolean(d.isDefault), peak, isPlaying: peak > 0.002 })
+        }
+        return list.sort((a, b) => {
+          if (sortByPlaying) {
+            if (a.isPlaying !== b.isPlaying) return a.isPlaying ? -1 : 1
+            if (a.isPlaying && b.isPlaying && Math.abs(b.peak - a.peak) > 0.01) return b.peak - a.peak
+          }
+          if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1
+          return a.name.localeCompare(b.name)
+        })
+      }
+      return {
+        speakers: norm(parsed.speakers, true),
+        mics: norm(parsed.mics, false)
+      }
+    } catch {
+      return { speakers: [], mics: [] }
+    }
+  },
+  setDefaultAudioDevice(id: string): void {
+    sendControlCmd(`ADEV:${id}`)
+  },
+  async getMicMuted(): Promise<boolean> {
+    const out = await runPS(`
+Add-Type -TypeDefinition @'
+${CORE_AUDIO_VOL_CS}
+'@ -IgnoreWarnings 2>$null
+[CoreAudioVol]::GetMicMute()
+`, 4000)
+    return out.trim() === 'True'
+  },
+  setMicMuted(muted: boolean): void {
+    sendControlCmd(muted ? 'MMUTE:1' : 'MMUTE:0')
+  },
+
+  // ── Pause playing music when Bluetooth radio or default audio device changes
+  watchBluetoothTransition(onPaused: () => void): () => void {
+    const script = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), ComImport]
+public class MMDevEnumComB {}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevEnumB { int N1(); [PreserveSig] int GetDefaultAudioEndpoint(int df, int r, out IMMDevB d); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMMDevB {
+    [PreserveSig] int Activate(ref Guid iid, int cls, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+    int N2();
+    [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
+}
+[Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessMgr2B { int N1(); int N2(); [PreserveSig] int GetSessionEnumerator(out IASessEnumB e); }
+[Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessEnumB { [PreserveSig] int GetCount(out int c); [PreserveSig] int GetSession(int i, out IASessCtrlB s); }
+[Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessCtrlB { [PreserveSig] int GetState(out int st); }
+[Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IASessCtrl2B {
+    [PreserveSig] int GetState(out int st);
+    int N1(); int N2(); int N3(); int N4(); int N5(); int N6(); int N7(); int N8();
+    [PreserveSig] int GetSessionIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    [PreserveSig] int GetSessionInstanceIdentifier([MarshalAs(UnmanagedType.LPWStr)] out string s);
+    [PreserveSig] int GetProcessId(out uint pid);
+}
+[Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAMeterB { [PreserveSig] int GetPeakValue(out float pk); }
+public class BtAudioGuard {
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    public static string GetDefaultRenderId() {
+        try {
+            var e = (IMMDevEnumB)(new MMDevEnumComB());
+            IMMDevB dev; if (e.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return "";
+            string id; if (dev.GetId(out id) == 0 && id != null) return id;
+        } catch {}
+        return "";
+    }
+    public static bool IsPlaying(string[] names) {
+        try {
+            var e = (IMMDevEnumB)(new MMDevEnumComB());
+            IMMDevB dev; if (e.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return false;
+            Guid iid = typeof(IASessMgr2B).GUID; object mo;
+            if (dev.Activate(ref iid, 23, IntPtr.Zero, out mo) != 0 || mo == null) return false;
+            IASessEnumB se; if (((IASessMgr2B)mo).GetSessionEnumerator(out se) != 0 || se == null) return false;
+            int cnt; se.GetCount(out cnt);
+            for (int i = 0; i < cnt; i++) {
+                IASessCtrlB c; if (se.GetSession(i, out c) != 0 || c == null) continue;
+                int st = 0; c.GetState(out st); if (st != 1) continue;
+                var c2 = c as IASessCtrl2B; if (c2 == null) continue;
+                uint pid = 0; c2.GetProcessId(out pid); if (pid == 0) continue;
+                try {
+                    string pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+                    bool hit = false; foreach (var n in names) { if (pn.Contains(n)) { hit = true; break; } }
+                    if (!hit) continue;
+                    var m = c as IAMeterB;
+                    if (m != null) { float pk = 0; m.GetPeakValue(out pk); if (pk > 0.0001f) return true; }
+                    else return true;
+                } catch {}
+            }
+        } catch {}
+        return false;
+    }
+    public static void SendPlayPauseKey() {
+        keybd_event(0xB3, 0, 1, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(35);
+        keybd_event(0xB3, 0, 3, UIntPtr.Zero);
+    }
+}
+'@ -IgnoreWarnings 2>$null
+[Windows.Devices.Radios.Radio, Windows.Devices.Radios, ContentType=WindowsRuntime] | Out-Null
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+$asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+})[0]
+function WinRTAwait($op, $T) {
+    $t = $asTaskM.MakeGenericMethod($T).Invoke($null, @($op))
+    if ($t.Wait(2000)) { return $t.Result }
+    return $null
+}
+function Get-BtState {
+    try {
+        $radios = WinRTAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+        if (-not $radios) { return '' }
+        $bt = $radios | Where-Object { $_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+        if ($bt) { return [string]$bt.State }
+    } catch {}
+    return ''
+}
+function Pause-PlayingMedia($mgr) {
+    $paused = $false
+    try {
+        if ($mgr) {
+            foreach ($s in @($mgr.GetSessions())) {
+                if (-not $s) { continue }
+                $pb = $s.GetPlaybackInfo()
+                if ($pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing) {
+                    WinRTAwait ($s.TryPauseAsync()) ([bool]) | Out-Null
+                    $paused = $true
+                }
+            }
+        }
+    } catch {}
+    return $paused
+}
+
+$mgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$lastBt = Get-BtState
+$lastAudio = [BtAudioGuard]::GetDefaultRenderId()
+$btOnWindowUntil = 0
+
+while ($true) {
+    try {
+        if (-not $mgr) {
+            $mgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+        }
+        $bt = Get-BtState
+        $audio = [BtAudioGuard]::GetDefaultRenderId()
+        $btChanged = ($bt -and $lastBt -and $bt -ne $lastBt)
+        $audioChanged = ($audio -and $lastAudio -and $audio -ne $lastAudio)
+        if ($btChanged -and $bt -eq 'On') {
+            $btOnWindowUntil = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 12000
+        }
+        if ($bt) { $lastBt = $bt }
+        if ($audio) { $lastAudio = $audio }
+
+        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $inBtConnectWindow = ($nowMs -lt $btOnWindowUntil)
+
+        if ($btChanged -or ($audioChanged -and $inBtConnectWindow)) {
+            $didPause = Pause-PlayingMedia $mgr
+            if ($audioChanged -and $inBtConnectWindow) {
+                Start-Sleep -Milliseconds 500
+                if (Pause-PlayingMedia $mgr) { $didPause = $true }
+            }
+            if ($didPause) {
+                Write-Output 'PAUSED'
+                [Console]::Out.Flush()
+            }
+        }
+    } catch {}
+    Start-Sleep -Milliseconds 400
+}
+`
+    return spawnPSWatcher('btguard', script, (line) => {
+      if (line === 'PAUSED') onPaused()
+    })
+  },
 
   // ── Real Windows Recycle Bin icon ─────────────────────────────────────────
   async getRecycleBinIcon(): Promise<string> {

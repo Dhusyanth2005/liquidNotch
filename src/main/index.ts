@@ -10,13 +10,13 @@ import { spawnSync } from 'child_process'
 
 let windowManager: WindowManager
 let tray: Tray | null = null
-let keepHiddenTimer: ReturnType<typeof setInterval> | null = null
+let stopTaskbarGuard: (() => void) | null = null
 
 // ── Restore taskbar on ANY exit path ─────────────────────────────────────────
 // Called synchronously so it runs even on SIGTERM / force-kill
 function restoreTaskbar(): void {
   try {
-    if (keepHiddenTimer) clearInterval(keepHiddenTimer)
+    if (stopTaskbarGuard) { stopTaskbarGuard(); stopTaskbarGuard = null }
     // Synchronous PS: show Shell_TrayWnd, Shell_SecondaryTrayWnd, and restore Windows toast popups
     spawnSync('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
@@ -69,10 +69,8 @@ app.whenReady().then(async () => {
   native.hideWindowsTaskbar()
   native.setWindowsToastsEnabled(false)
 
-  // Keep re-hiding every 2s — Windows sometimes restores it on its own
-  keepHiddenTimer = setInterval(() => {
-    native.hideWindowsTaskbar()
-  }, 2000)
+  // Persistent event-style guard: wakes every 250ms in-memory with zero new process spawns
+  stopTaskbarGuard = native.startTaskbarGuard()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
