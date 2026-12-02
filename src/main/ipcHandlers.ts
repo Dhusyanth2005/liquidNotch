@@ -6,8 +6,9 @@ import { native } from './nativeBridge'
 import type { WindowManager } from './windowManager'
 import type { ConfigManager } from './configManager'
 
-let mediaPollingInterval:  ReturnType<typeof setInterval> | null = null
-let appsPollingInterval:   ReturnType<typeof setInterval> | null = null
+let stopMediaWatcher:   (() => void) | null = null
+let stopAppsWatcher:    (() => void) | null = null
+let stopBtGuardWatcher: (() => void) | null = null
 let mediaEpoch = 0
 
 export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void {
@@ -36,6 +37,10 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   // ─── Volume ────────────────────────────────────────────────────────────────
   ipcMain.handle('volume:get', () => native.getVolume())
   ipcMain.handle('volume:set', (_e, level: number) => native.setVolume(level))
+  ipcMain.handle('audio:devices', () => native.getAudioDevices())
+  ipcMain.handle('audio:setDefault', (_e, id: string) => native.setDefaultAudioDevice(id))
+  ipcMain.handle('mic:getMute', () => native.getMicMuted())
+  ipcMain.handle('mic:setMute', (_e, muted: boolean) => native.setMicMuted(muted))
 
   // ─── Brightness ────────────────────────────────────────────────────────────
   ipcMain.handle('brightness:get', () => native.getBrightness())
@@ -106,10 +111,28 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
 
   // ─── Bluetooth ─────────────────────────────────────────────────────────────
   ipcMain.handle('bluetooth:status', () => native.getBluetoothStatus())
-  ipcMain.handle('bluetooth:set',    (_e, enabled: boolean) => native.setBluetoothEnabled(enabled))
+  ipcMain.handle('bluetooth:set', (_e, enabled: boolean) => {
+    const myEpoch = ++mediaEpoch
+    native.setBluetoothEnabled(enabled)
+    setTimeout(async () => {
+      if (myEpoch !== mediaEpoch) return
+      try {
+        const media = await native.getCurrentMedia()
+        if (myEpoch !== mediaEpoch) return
+        const island = wm.get('island')
+        if (island && !island.isDestroyed()) {
+          island.webContents.send('media:push', media)
+        }
+      } catch { /* ignore */ }
+    }, 500)
+  })
 
   // ─── Battery ───────────────────────────────────────────────────────────────
   ipcMain.handle('battery:status', () => native.getBattery())
+
+  // ─── Night Light ───────────────────────────────────────────────────────────
+  ipcMain.handle('nightlight:get', () => native.getNightLight())
+  ipcMain.handle('nightlight:set', (_e, enabled: boolean) => native.setNightLight(enabled))
 
   // ─── Config ────────────────────────────────────────────────────────────────
   ipcMain.handle('config:get',    (_e, key: string) => config.get(key as any))
@@ -299,56 +322,61 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   setTimeout(() => { native.getInstalledApps().catch(() => {}) }, 3000)
 }
 
-// ─── Media polling (async — PS takes ~1-2 s) ──────────────────────────────────
+// ─── Media watcher (persistent PS worker — zero periodic spawns) ─────────────
 function startMediaPolling(wm: WindowManager): void {
-  let busy       = false
-  let lastTitle  = ''
+  stopMediaWatcher?.()
+  stopBtGuardWatcher?.()
+  let lastTitle   = ''
   let lastPlaying = false
+  let lastEpoch   = mediaEpoch
 
-  mediaPollingInterval = setInterval(async () => {
-    if (busy) return          // skip if previous PS call still running
-    busy = true
-    const epochAtStart = mediaEpoch
+  const pushMedia = (media: Awaited<ReturnType<typeof native.getCurrentMedia>>) => {
+    const island = wm.get('island')
+    if (!island || island.isDestroyed()) return
+    island.webContents.send('media:push', media)
+    const title   = media?.title ?? ''
+    const playing = media?.isPlaying ?? false
+    if (title !== lastTitle || playing !== lastPlaying) {
+      lastTitle   = title
+      lastPlaying = playing
+      island.webContents.send('media:changed', media)
+    }
+  }
+
+  stopMediaWatcher = native.watchMedia((media) => {
     try {
-      const media  = await native.getCurrentMedia()   // ← awaited ✓
-      if (epochAtStart !== mediaEpoch) return         // discard stale poll if user clicked control mid-flight
-      const island = wm.get('island')
-      if (!island || island.isDestroyed()) return
-
-      // Always push so renderer has fresh data
-      island.webContents.send('media:push', media)
-
-      // Fire 'media:changed' only when something actually changed
-      const title   = media?.title ?? ''
-      const playing = media?.isPlaying ?? false
-      if (title !== lastTitle || playing !== lastPlaying) {
-        lastTitle   = title
-        lastPlaying = playing
-        island.webContents.send('media:changed', media)
+      // If user clicked a media control mid-tick, skip the first stale snapshot from that epoch
+      if (lastEpoch !== mediaEpoch) {
+        lastEpoch = mediaEpoch
+        return
       }
+      pushMedia(media)
     } catch { /* ignore */ }
-    finally { busy = false }
-  }, 3_000) // 3 s — PS startup takes ~1-2 s
+  })
+
+  // Auto-pause playing music whenever Windows Bluetooth toggles on/off or audio output changes
+  stopBtGuardWatcher = native.watchBluetoothTransition(() => {
+    const myEpoch = ++mediaEpoch
+    setTimeout(async () => {
+      if (myEpoch !== mediaEpoch) return
+      try {
+        const media = await native.getCurrentMedia()
+        if (myEpoch !== mediaEpoch) return
+        pushMedia(media)
+      } catch { /* ignore */ }
+    }, 350)
+  })
 }
 
-// ─── App list polling (async — PS + Electron icon API) ───────────────────────
+// ─── App list watcher (persistent PS worker — emits only on window change) ───
 function startAppsPolling(wm: WindowManager): void {
-  let busy = false
+  stopAppsWatcher?.()
 
-  const poll = async () => {
-    if (busy) return
-    busy = true
+  stopAppsWatcher = native.watchRunningApps((apps) => {
     try {
       const taskbar = wm.get('taskbar')
       if (!taskbar || taskbar.isDestroyed()) return
-      const apps = await native.getRunningApps()
       taskbar.webContents.send('taskbar:apps:update', apps)
     } catch { /* ignore */ }
-    finally { busy = false }
-  }
-
-  // Poll every 4 s — renderer calls getApps() on mount for the first load
-  appsPollingInterval = setInterval(poll, 4_000)
-  // Also send once after 1.5 s as backup in case renderer was already ready
-  setTimeout(poll, 1500)
+  })
 }

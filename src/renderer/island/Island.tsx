@@ -2,11 +2,11 @@ import React, { useEffect, useState, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Music, Globe, Bell, BellOff, Folder, Clipboard, LayoutGrid,
-  SlidersHorizontal, Grip, Smartphone, Headphones, Settings, Palette,
+  SlidersHorizontal, Headphones, Settings, Palette,
   SkipBack, SkipForward, Play, Pause,
   Wifi, Bluetooth, Moon, Volume2, VolumeX, Sun, Battery, BatteryCharging,
   Mic, MicOff, Camera, ChevronDown, Minus, Plus, CloudSun,
-  ArrowDown, ArrowUp, Trash2, Copy, ExternalLink, FileText, FolderOpen, Upload
+  ArrowDown, ArrowUp, Trash2, Copy, ExternalLink, FileText, FolderOpen, Upload, X, Check
 } from 'lucide-react'
 import './island.css'
 
@@ -15,13 +15,11 @@ interface MediaInfo {
   albumArt: string | null; isPlaying: boolean; duration: number; position: number
 }
 interface BatteryInfo { percentage: number; isCharging: boolean; timeRemaining?: number }
-interface WifiInfo    { connected: boolean; ssid: string; signalStrength: number }
+interface WifiInfo    { connected: boolean; ssid: string; signalStrength: number; enabled?: boolean }
 
 type Tab =
   | 'music' | 'web' | 'notifications' | 'files' | 'clipboard'
-  | 'dashboard' | 'controls' | 'apps' | 'phone' | 'calls'
-
-type PowerMode = 'best' | 'performance' | 'balanced' | 'saver'
+  | 'dashboard' | 'controls' | 'calls'
 
 const PILL_W = 220; const PILL_H = 36
 const EXP_W  = 500; const EXP_H  = 220
@@ -40,22 +38,28 @@ export const Island: React.FC = () => {
   const [volume,     setVolumeVal]  = useState(75)
   const [brightness, setBrightVal]  = useState(85)
   const [battery,    setBattery]    = useState<BatteryInfo>({ percentage: 91, isCharging: false })
-  const [wifi,       setWifi]       = useState<WifiInfo>({ connected: true, ssid: 'Wi-Fi', signalStrength: 80 })
-  const [powerMode,  setPowerMode]  = useState<PowerMode>('balanced')
+  const [wifi,       setWifi]       = useState<WifiInfo>({ connected: true, ssid: 'Wi-Fi', signalStrength: 80, enabled: true })
   const [btOn,       setBtOn]       = useState(false)
   const [nightLight, setNightLight] = useState(false)
   const [focusOn,    setFocusOn]    = useState(true)
   const [muted,      setMuted]      = useState(false)
 
   // Calls / Audio tab state
-  const [micMuted,     setMicMuted]     = useState(false)
-  const [speakerTest,  setSpeakerTest]  = useState(false)
-  const [micTest,      setMicTest]      = useState(false)
-  const [camActive,    setCamActive]    = useState(false)
-  const [audioOutName, setAudioOutName] = useState('Speakers (Realtek(R) A...')
-  const [audioInName,  setAudioInName]  = useState('Microphone Array')
+  const [micMuted,          setMicMuted]          = useState(false)
+  const [speakerTest,       setSpeakerTest]       = useState(false)
+  const [micTest,           setMicTest]           = useState(false)
+  const [micLevel,          setMicLevel]          = useState(0)
+  const [camActive,         setCamActive]         = useState(false)
+  const [camLabel,          setCamLabel]          = useState('Camera')
+  const [speakers,          setSpeakers]          = useState<{ id: string; name: string; isDefault: boolean; peak: number; isPlaying: boolean }[]>([])
+  const [mics,              setMics]              = useState<{ id: string; name: string; isDefault: boolean; peak: number; isPlaying: boolean }[]>([])
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState('')
+  const [selectedMicId,     setSelectedMicId]     = useState('')
+  const [openAudioMenu,     setOpenAudioMenu]     = useState<'speaker' | 'mic' | null>(null)
+  const [audioMenuRect,     setAudioMenuRect]     = useState<{ left: number; top: number; width: number } | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const camStreamRef = useRef<MediaStream | null>(null)
+  const micTestCleanupRef = useRef<(() => void) | null>(null)
 
   // Dashboard state (Focus timer + System stats + Weather)
   const [focusMins,    setFocusMins]    = useState(25)
@@ -137,8 +141,9 @@ export const Island: React.FC = () => {
   }, [doExpand])
 
   const handleMouseLeave = useCallback(() => {
+    if (camActive || openAudioMenu) return
     leaveTimer.current = setTimeout(() => { doCollapse() }, 320)
-  }, [doCollapse])
+  }, [doCollapse, camActive, openAudioMenu])
 
   const addPathsToShelf = useCallback((paths: string[]) => {
     const clean = paths.filter(Boolean)
@@ -156,22 +161,23 @@ export const Island: React.FC = () => {
 
   // ── Resize BrowserWindow ───────────────────────────────────────────────
   useEffect(() => {
-    api?.resizeIsland?.(expanded ? EXP_W : PILL_W, expanded ? EXP_H : PILL_H)
-  }, [expanded, api])
+    const h = expanded ? (openAudioMenu === 'mic' ? EXP_H + 105 : EXP_H) : PILL_H
+    api?.resizeIsland?.(expanded ? EXP_W : PILL_W, h)
+  }, [expanded, openAudioMenu, api])
 
   // ── Load controls data ─────────────────────────────────────────────────
   const loadControls = useCallback(async () => {
     if (!api) return
-    const [vol, bri, bat, wif, pwr, bt] = await Promise.all([
+    const [vol, bri, bat, wif, bt, nl] = await Promise.all([
       api.getVolume?.(), api.getBrightness?.(), api.getBattery?.(),
-      api.getWifiStatus?.(), api.getPowerMode?.(), api.getBluetoothStatus?.()
+      api.getWifiStatus?.(), api.getBluetoothStatus?.(), api.getNightLight?.()
     ])
-    if (vol != null) setVolumeVal(vol)
+    if (vol != null) { setVolumeVal(vol); setMuted(vol === 0) }
     if (bri != null) setBrightVal(bri)
     if (bat != null) setBattery(bat)
     if (wif != null) setWifi(wif)
-    if (pwr != null) setPowerMode(pwr as PowerMode)
     if (bt  != null) setBtOn(!!bt.enabled)
+    if (nl  != null) setNightLight(!!nl)
   }, [api])
 
   useEffect(() => {
@@ -339,9 +345,55 @@ export const Island: React.FC = () => {
     }
     api?.controlMedia?.(a)
   }, [api])
-  const handleVolume     = useCallback((v: number) => { setVolumeVal(v); setMuted(v === 0); api?.setVolume?.(v) }, [api])
-  const handleBrightness = useCallback((v: number) => { setBrightVal(v); api?.setBrightness?.(v) }, [api])
-  const handlePower      = useCallback((m: PowerMode) => { setPowerMode(m); api?.setPowerMode?.(m) }, [api])
+  const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const volPendingRef = useRef<number | null>(null)
+  const briTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const briPendingRef = useRef<number | null>(null)
+
+  const handleVolume = useCallback((v: number) => {
+    const clamped = Math.min(100, Math.max(0, Math.round(v)))
+    setVolumeVal(clamped)
+    setMuted(clamped === 0)
+    volPendingRef.current = clamped
+    if (!volTimerRef.current) {
+      api?.setVolume?.(clamped)
+      volPendingRef.current = null
+      volTimerRef.current = setTimeout(() => {
+        volTimerRef.current = null
+        if (volPendingRef.current !== null) {
+          const next = volPendingRef.current
+          volPendingRef.current = null
+          api?.setVolume?.(next)
+        }
+      }, 28)
+    }
+  }, [api])
+
+  const handleBrightness = useCallback((v: number) => {
+    const clamped = Math.min(100, Math.max(0, Math.round(v)))
+    setBrightVal(clamped)
+    briPendingRef.current = clamped
+    if (!briTimerRef.current) {
+      api?.setBrightness?.(clamped)
+      briPendingRef.current = null
+      briTimerRef.current = setTimeout(() => {
+        briTimerRef.current = null
+        if (briPendingRef.current !== null) {
+          const next = briPendingRef.current
+          briPendingRef.current = null
+          api?.setBrightness?.(next)
+        }
+      }, 28)
+    }
+  }, [api])
+
+  const handleToggleWifi = useCallback(() => {
+    const curEnabled = wifi.enabled ?? wifi.connected
+    const next = !curEnabled
+    setWifi(w => ({ ...w, enabled: next, connected: next ? w.connected : false, ssid: next ? w.ssid : '' }))
+    api?.setWifiEnabled?.(next)
+    setTimeout(() => { void loadControls() }, 1800)
+  }, [wifi.enabled, wifi.connected, api, loadControls])
 
   const handleToggleBt = useCallback(() => {
     const next = !btOn
@@ -349,13 +401,101 @@ export const Island: React.FC = () => {
     api?.setBluetoothEnabled?.(next)
   }, [btOn, api])
 
+  const handleToggleNightLight = useCallback(() => {
+    const next = !nightLight
+    setNightLight(next)
+    api?.setNightLight?.(next)
+  }, [nightLight, api])
+
   const handleToggleMute = useCallback(() => {
     const next = !muted
     setMuted(next)
     api?.setVolume?.(next ? 0 : (volume || 50))
   }, [muted, volume, api])
 
-  const testSpeaker = useCallback(() => {
+  const refreshAudioDevices = useCallback(async () => {
+    try {
+      const res = await api?.getAudioDevices?.()
+      if (res && (Array.isArray(res.speakers) || Array.isArray(res.mics))) {
+        const outs = res.speakers ?? []
+        const ins  = res.mics ?? []
+        setSpeakers(outs)
+        setMics(ins)
+        setSelectedSpeakerId(prev => (prev && outs.some((d: any) => d.id === prev)) ? prev : (outs[0]?.id ?? ''))
+        setSelectedMicId(prev => (prev && ins.some((d: any) => d.id === prev)) ? prev : (ins[0]?.id ?? ''))
+        return
+      }
+    } catch { /* fallback below */ }
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices()
+      const toInfo = (d: MediaDeviceInfo, idx: number, fallback: string) => ({
+        id: d.deviceId,
+        name: (d.label || `${fallback} ${idx + 1}`).replace(/^(Default|Communications)\s*-\s*/i, '').trim(),
+        isDefault: d.deviceId === 'default',
+        peak: 0,
+        isPlaying: false
+      })
+      const outs = list.filter(d => d.kind === 'audiooutput').map((d, i) => toInfo(d, i, 'Speaker'))
+      const ins  = list.filter(d => d.kind === 'audioinput').map((d, i) => toInfo(d, i, 'Microphone'))
+      setSpeakers(outs)
+      setMics(ins)
+      setSelectedSpeakerId(outs[0]?.id ?? '')
+      setSelectedMicId(ins[0]?.id ?? '')
+    } catch { /* ignore */ }
+  }, [api])
+
+  useEffect(() => {
+    if (expanded && tab === 'calls') {
+      void refreshAudioDevices()
+      void api?.getMicMuted?.().then((m: boolean) => setMicMuted(!!m)).catch(() => {})
+    }
+  }, [expanded, tab, refreshAudioDevices, api])
+
+  useEffect(() => {
+    const md = navigator.mediaDevices
+    if (!md?.addEventListener) return
+    const onChange = () => { void refreshAudioDevices() }
+    md.addEventListener('devicechange', onChange)
+    return () => md.removeEventListener('devicechange', onChange)
+  }, [refreshAudioDevices])
+
+  const toggleAudioMenu = useCallback((kind: 'speaker' | 'mic', e: React.MouseEvent<HTMLButtonElement>) => {
+    if (openAudioMenu === kind) {
+      setOpenAudioMenu(null)
+      return
+    }
+    const row = e.currentTarget.closest('.audio-row') as HTMLElement | null
+    if (row) {
+      const r = row.getBoundingClientRect()
+      setAudioMenuRect({ left: r.left, top: r.bottom + 4, width: r.width })
+    }
+    setOpenAudioMenu(kind)
+  }, [openAudioMenu])
+
+  const handleSelectSpeaker = useCallback((id: string) => {
+    setSelectedSpeakerId(id)
+    setOpenAudioMenu(null)
+    api?.setDefaultAudioDevice?.(id)
+    setTimeout(() => { void refreshAudioDevices() }, 250)
+  }, [api, refreshAudioDevices])
+
+  const handleSelectMic = useCallback((id: string) => {
+    setSelectedMicId(id)
+    setOpenAudioMenu(null)
+    api?.setDefaultAudioDevice?.(id)
+    setTimeout(() => {
+      void refreshAudioDevices()
+      void api?.getMicMuted?.().then((m: boolean) => setMicMuted(!!m)).catch(() => {})
+    }, 250)
+  }, [api, refreshAudioDevices])
+
+  const handleToggleMicMute = useCallback(() => {
+    const next = !micMuted
+    setMicMuted(next)
+    api?.setMicMuted?.(next)
+  }, [micMuted, api])
+
+  const testSpeaker = useCallback(async () => {
     setSpeakerTest(true)
     try {
       const ctx = new AudioContext()
@@ -364,7 +504,7 @@ export const Island: React.FC = () => {
       osc.type = 'sine'
       osc.frequency.setValueAtTime(523.25, ctx.currentTime)
       osc.frequency.exponentialRampToValueAtTime(659.25, ctx.currentTime + 0.25)
-      gain.gain.setValueAtTime(0.15, ctx.currentTime)
+      gain.gain.setValueAtTime(0.18, ctx.currentTime)
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6)
       osc.connect(gain); gain.connect(ctx.destination)
       osc.start(); osc.stop(ctx.currentTime + 0.6)
@@ -374,10 +514,54 @@ export const Island: React.FC = () => {
     }
   }, [])
 
-  const testMic = useCallback(() => {
+  const testMic = useCallback(async () => {
+    if (micTestCleanupRef.current) {
+      micTestCleanupRef.current()
+      micTestCleanupRef.current = null
+      return
+    }
     setMicTest(true)
-    setTimeout(() => setMicTest(false), 1200)
-  }, [])
+    setMicLevel(0)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      void refreshAudioDevices()
+      const ctx = new AudioContext()
+      const src = ctx.createMediaStreamSource(stream)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 256
+      src.connect(analyser)
+      const buf = new Uint8Array(analyser.frequencyBinCount)
+      let rafId = 0
+      let stopped = false
+
+      const tick = () => {
+        if (stopped) return
+        analyser.getByteFrequencyData(buf)
+        let sum = 0
+        for (let i = 0; i < buf.length; i++) sum += buf[i]
+        const avg = sum / buf.length
+        setMicLevel(Math.min(100, Math.round((avg / 90) * 100)))
+        rafId = requestAnimationFrame(tick)
+      }
+      rafId = requestAnimationFrame(tick)
+
+      const stop = () => {
+        if (stopped) return
+        stopped = true
+        cancelAnimationFrame(rafId)
+        stream.getTracks().forEach(t => t.stop())
+        ctx.close().catch(() => {})
+        setMicTest(false)
+        setMicLevel(0)
+        micTestCleanupRef.current = null
+      }
+      micTestCleanupRef.current = stop
+      setTimeout(stop, 3000)
+    } catch {
+      setMicTest(false)
+      setMicLevel(0)
+    }
+  }, [selectedMicId, refreshAudioDevices])
 
   const toggleCamera = useCallback(async () => {
     if (camActive) {
@@ -389,6 +573,8 @@ export const Island: React.FC = () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true })
       camStreamRef.current = stream
+      const trackLabel = stream.getVideoTracks()[0]?.label
+      if (trackLabel) setCamLabel(trackLabel)
       setCamActive(true)
       setTimeout(() => {
         if (videoRef.current) videoRef.current.srcObject = stream
@@ -406,8 +592,6 @@ export const Island: React.FC = () => {
     { id: 'clipboard',     Icon: Clipboard,         title: 'Clipboard'     },
     { id: 'dashboard',     Icon: LayoutGrid,        title: 'Dashboard'     },
     { id: 'controls',      Icon: SlidersHorizontal, title: 'Controls'      },
-    { id: 'apps',          Icon: Grip,              title: 'Quick Apps'    },
-    { id: 'phone',         Icon: Smartphone,        title: 'Device'        },
     { id: 'calls',         Icon: Headphones,        title: 'Calls & Audio' },
   ]
 
@@ -689,8 +873,11 @@ export const Island: React.FC = () => {
                         <div className="tiles-grid">
                           <ControlTile
                             icon={<Wifi size={14} strokeWidth={2.2} />}
-                            label="Wi-Fi" sub={wifi.connected ? 'On' : 'Off'}
-                            active={wifi.connected} circleColor="#2563eb" tileBg="rgba(37, 99, 235, 0.22)"
+                            label="Wi-Fi"
+                            sub={wifi.connected ? (wifi.ssid || 'Connected') : ((wifi.enabled ?? wifi.connected) ? 'On' : 'Off')}
+                            active={wifi.enabled ?? wifi.connected}
+                            circleColor="#2563eb" tileBg="rgba(37, 99, 235, 0.22)"
+                            onToggle={handleToggleWifi}
                           />
                           <ControlTile
                             icon={<Bluetooth size={15} strokeWidth={2} />}
@@ -702,7 +889,7 @@ export const Island: React.FC = () => {
                             icon={<Moon size={15} strokeWidth={2} />}
                             label="Night light" sub={nightLight ? 'On' : 'Off'}
                             active={nightLight} circleColor="#f59e0b" tileBg="rgba(245, 158, 11, 0.18)"
-                            onToggle={() => setNightLight(n => !n)}
+                            onToggle={handleToggleNightLight}
                           />
                           <ControlTile
                             icon={<BellOff size={14} strokeWidth={2.2} />}
@@ -719,21 +906,10 @@ export const Island: React.FC = () => {
                           <ControlTile
                             icon={battery.isCharging ? <BatteryCharging size={15} strokeWidth={2} /> : <Battery size={15} strokeWidth={2} />}
                             label={`${battery.percentage}%`}
-                            sub={battery.isCharging ? 'Charging' : '2 h 35 mi...'}
+                            sub={battery.isCharging ? 'Charging' : 'On battery'}
                             active={false} iconColor="#22c55e"
                           />
                         </div>
-                      </div>
-
-                      <div className="power-seg">
-                        {(['best', 'balanced', 'performance'] as const).map(m => (
-                          <button key={m}
-                            className={`power-seg-btn${powerMode === m ? ' active' : ''}`}
-                            onClick={() => handlePower(m)}
-                          >
-                            {m === 'best' ? 'Battery' : m.charAt(0).toUpperCase() + m.slice(1)}
-                          </button>
-                        ))}
                       </div>
                     </motion.div>
                   )}
@@ -745,7 +921,7 @@ export const Island: React.FC = () => {
                       exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.12 }}
                     >
                       <div className="calls-left">
-                        <button className={`mic-big-btn${micMuted ? ' muted' : ''}`} onClick={() => setMicMuted(m => !m)}>
+                        <button className={`mic-big-btn${micMuted ? ' muted' : ''}`} onClick={handleToggleMicMute}>
                           {micMuted ? <MicOff size={26} strokeWidth={1.8} /> : <Mic size={26} strokeWidth={1.8} />}
                         </button>
                         <span className="mic-status">{micMuted ? 'Mic muted' : 'Mic on'}</span>
@@ -758,30 +934,62 @@ export const Island: React.FC = () => {
                           <span className="calls-sub">Test your mic and speaker before you join.</span>
                         </div>
 
-                        <div className={`audio-row${speakerTest ? ' testing' : ''}`}>
-                          <Headphones size={15} strokeWidth={1.8} className="audio-ico" />
-                          <span className="audio-name">{audioOutName}</span>
-                          <ChevronDown size={13} strokeWidth={2} className="audio-chev" />
-                          <button className="audio-test-btn" onClick={testSpeaker}>
-                            {speakerTest ? 'Playing' : 'Test'}
-                          </button>
+                        <div className="audio-picker">
+                          {(() => {
+                            const activeSpk = speakers.find(d => d.id === selectedSpeakerId) || speakers[0]
+                            const spkLive = speakerTest || !!media?.isPlaying || !!activeSpk?.isPlaying
+                            return (
+                              <div className={`audio-row${spkLive ? ' testing' : ''}`}>
+                                {spkLive && <div className={`speaker-level-fill${speakerTest ? '' : ' beating'}`} />}
+                                <button
+                                  type="button"
+                                  className="audio-select-btn"
+                                  onClick={(e) => toggleAudioMenu('speaker', e)}
+                                >
+                                  <Headphones size={15} strokeWidth={1.8} className="audio-ico" />
+                                  <span className="audio-name">
+                                    {activeSpk?.name || 'Default Speaker'}
+                                  </span>
+                                  {spkLive && (
+                                    <span className="beat-bars" aria-hidden="true">
+                                      <i /><i /><i /><i />
+                                    </span>
+                                  )}
+                                  <ChevronDown size={13} strokeWidth={2} className={`audio-chev${openAudioMenu === 'speaker' ? ' open' : ''}`} />
+                                </button>
+                                <button className="audio-test-btn" onClick={testSpeaker}>
+                                  {speakerTest ? 'Playing' : 'Test'}
+                                </button>
+                              </div>
+                            )
+                          })()}
                         </div>
 
-                        <div className={`audio-row${micTest ? ' testing' : ''}`}>
-                          <Mic size={15} strokeWidth={1.8} className="audio-ico" />
-                          <span className="audio-name">{audioInName}</span>
-                          <ChevronDown size={13} strokeWidth={2} className="audio-chev" />
-                          <button className="audio-test-btn" onClick={testMic}>
-                            {micTest ? 'Active' : 'Test'}
-                          </button>
+                        <div className="audio-picker">
+                          <div className={`audio-row${micTest ? ' testing' : ''}`}>
+                            {micTest && <div className="mic-level-fill" style={{ width: `${micLevel}%` }} />}
+                            <button
+                              type="button"
+                              className="audio-select-btn"
+                              onClick={(e) => toggleAudioMenu('mic', e)}
+                            >
+                              <Mic size={15} strokeWidth={1.8} className="audio-ico" />
+                              <span className="audio-name">
+                                {mics.find(d => d.id === selectedMicId)?.name || mics[0]?.name || 'Default Microphone'}
+                              </span>
+                              <ChevronDown size={13} strokeWidth={2} className={`audio-chev${openAudioMenu === 'mic' ? ' open' : ''}`} />
+                            </button>
+                            <button className="audio-test-btn" onClick={testMic}>
+                              {micTest ? 'Stop' : 'Test'}
+                            </button>
+                          </div>
                         </div>
 
                         <div className="cam-row">
                           <button className="cam-check-btn" onClick={toggleCamera}>
                             <Camera size={15} strokeWidth={1.8} />
-                            <span>{camActive ? 'Stop camera' : 'Check camera'}</span>
+                            <span>Check camera</span>
                           </button>
-                          {camActive && <video ref={videoRef} autoPlay muted className="cam-preview" />}
                         </div>
                       </div>
                     </motion.div>
@@ -860,8 +1068,8 @@ export const Island: React.FC = () => {
                     </motion.div>
                   )}
 
-                  {/* ── 7. OTHER UTILITY TABS (Web, Files, Apps, Phone) ── */}
-                  {(tab === 'web' || tab === 'files' || tab === 'apps' || tab === 'phone') && (
+                  {/* ── 7. OTHER UTILITY TABS (Web, Files) ── */}
+                  {(tab === 'web' || tab === 'files') && (
                     <motion.div key={tab} className="simple-tab"
                       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                     >
@@ -1025,12 +1233,6 @@ export const Island: React.FC = () => {
                           )}
                         </div>
                       )}
-                      {tab === 'apps' && (
-                        <div className="simple-empty"><Grip size={22} /><span>Use Launchpad from taskbar for all apps</span></div>
-                      )}
-                      {tab === 'phone' && (
-                        <div className="simple-empty"><Smartphone size={22} /><span>No phone connected</span></div>
-                      )}
                     </motion.div>
                   )}
 
@@ -1039,7 +1241,67 @@ export const Island: React.FC = () => {
             </motion.div>
           )}
         </AnimatePresence>
+        <AnimatePresence>
+          {expanded && camActive && (
+            <motion.div
+              className="cam-card"
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.16 }}
+            >
+              <video ref={videoRef} autoPlay muted playsInline className="cam-card-video" />
+              <div className="cam-card-bar">
+                <div className="cam-card-pill">
+                  <span className="cam-live-dot" />
+                  <span className="cam-card-title">{camLabel}</span>
+                </div>
+                <button className="cam-card-close" onClick={toggleCamera} title="Stop camera">
+                  <X size={14} strokeWidth={2.2} />
+                  <span>Close</span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </motion.div>
+      {expanded && openAudioMenu && audioMenuRect && (
+        <div
+          className="audio-menu audio-menu-float"
+          style={{ left: audioMenuRect.left, top: audioMenuRect.top, width: audioMenuRect.width }}
+        >
+          {openAudioMenu === 'speaker'
+            ? (speakers.length ? speakers : [{ id: '', name: 'Default Speaker', isDefault: true, peak: 0, isPlaying: false }]).map((d, idx) => {
+                const active = d.id === selectedSpeakerId
+                return (
+                  <button
+                    key={d.id || idx}
+                    type="button"
+                    className={`audio-menu-item${active ? ' active' : ''}`}
+                    onClick={() => handleSelectSpeaker(d.id)}
+                  >
+                    <span className="audio-menu-lbl">{d.name}</span>
+                    {d.isPlaying && <span className="audio-menu-playing">Playing</span>}
+                    {active && <Check size={12} strokeWidth={2.5} />}
+                  </button>
+                )
+              })
+            : (mics.length ? mics : [{ id: '', name: 'Default Microphone', isDefault: true, peak: 0, isPlaying: false }]).map((d, idx) => {
+                const active = d.id === selectedMicId
+                return (
+                  <button
+                    key={d.id || idx}
+                    type="button"
+                    className={`audio-menu-item${active ? ' active' : ''}`}
+                    onClick={() => handleSelectMic(d.id)}
+                  >
+                    <span className="audio-menu-lbl">{d.name}</span>
+                    {active && <Check size={12} strokeWidth={2.5} />}
+                  </button>
+                )
+              })}
+        </div>
+      )}
     </div>
   )
 }
@@ -1265,18 +1527,47 @@ const ControlTile: React.FC<{
 
 const VertSlider: React.FC<{ icon: React.ReactNode; value: number; onChange: (v: number) => void }> = ({
   icon, value, onChange
-}) => (
-  <div className="vslider">
-    <div className="vslider-fill" style={{ height: `${value}%` }} />
-    <span className="vslider-pct" style={{ color: value > 85 ? '#111' : 'rgba(255,255,255,0.75)' }}>
-      {Math.round(value)}%
-    </span>
-    <div className="vslider-ico" style={{ color: value > 22 ? '#111' : 'rgba(255,255,255,0.75)' }}>
-      {icon}
+}) => {
+  const trackRef = useRef<HTMLDivElement | null>(null)
+  const draggingRef = useRef(false)
+
+  const updateFromClientY = (clientY: number) => {
+    const el = trackRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    if (rect.height <= 0) return
+    const ratio = 1 - (clientY - rect.top) / rect.height
+    const pct = Math.min(100, Math.max(0, Math.round(ratio * 100)))
+    onChange(pct)
+  }
+
+  return (
+    <div
+      ref={trackRef}
+      className="vslider"
+      onPointerDown={e => {
+        draggingRef.current = true
+        e.currentTarget.setPointerCapture(e.pointerId)
+        updateFromClientY(e.clientY)
+      }}
+      onPointerMove={e => {
+        if (!draggingRef.current) return
+        updateFromClientY(e.clientY)
+      }}
+      onPointerUp={e => {
+        if (!draggingRef.current) return
+        draggingRef.current = false
+        try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { }
+      }}
+      onPointerCancel={() => { draggingRef.current = false }}
+    >
+      <div className="vslider-fill" style={{ height: `${value}%` }} />
+      <span className="vslider-pct" style={{ color: value > 85 ? '#111' : 'rgba(255,255,255,0.75)' }}>
+        {Math.round(value)}%
+      </span>
+      <div className="vslider-ico" style={{ color: value > 22 ? '#111' : 'rgba(255,255,255,0.75)' }}>
+        {icon}
+      </div>
     </div>
-    <input type="range" min={0} max={100} value={value} className="vslider-input"
-      onChange={e => onChange(Number(e.target.value))}
-      style={{ writingMode: 'vertical-lr', direction: 'rtl' } as any}
-    />
-  </div>
-)
+  )
+}

@@ -5,9 +5,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getCurrentMedia: ()              => ipcRenderer.invoke('media:current'),
   controlMedia:    (a: string)     => ipcRenderer.invoke('media:control', a),
 
-  // Volume
-  getVolume:  ()           => ipcRenderer.invoke('volume:get'),
-  setVolume:  (v: number)  => ipcRenderer.invoke('volume:set', v),
+  // Volume & Audio Devices
+  getVolume:             ()           => ipcRenderer.invoke('volume:get'),
+  setVolume:             (v: number)  => ipcRenderer.invoke('volume:set', v),
+  getAudioDevices:       ()           => ipcRenderer.invoke('audio:devices'),
+  setDefaultAudioDevice: (id: string) => ipcRenderer.invoke('audio:setDefault', id),
+  getMicMuted:           ()           => ipcRenderer.invoke('mic:getMute'),
+  setMicMuted:           (m: boolean) => ipcRenderer.invoke('mic:setMute', m),
 
   // Brightness
   getBrightness: ()           => ipcRenderer.invoke('brightness:get'),
@@ -20,8 +24,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Battery + Wi-Fi + Bluetooth + System
   getBattery:          ()                  => ipcRenderer.invoke('battery:status'),
   getWifiStatus:       ()                  => ipcRenderer.invoke('wifi:status'),
+  setWifiEnabled:      (enabled: boolean)  => ipcRenderer.invoke('wifi:set', enabled),
   getBluetoothStatus:  ()                  => ipcRenderer.invoke('bluetooth:status'),
   setBluetoothEnabled: (enabled: boolean)  => ipcRenderer.invoke('bluetooth:set', enabled),
+  getNightLight:       ()                  => ipcRenderer.invoke('nightlight:get'),
+  setNightLight:       (enabled: boolean)  => ipcRenderer.invoke('nightlight:set', enabled),
   getSystemStats:      ()                  => ipcRenderer.invoke('system:stats'),
   getWeather:          ()                  => ipcRenderer.invoke('system:weather'),
   readClipboard:       ()                  => ipcRenderer.invoke('clipboard:read'),
