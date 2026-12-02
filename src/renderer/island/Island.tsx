@@ -6,7 +6,7 @@ import {
   SkipBack, SkipForward, Play, Pause,
   Wifi, Bluetooth, Moon, Volume2, VolumeX, Sun, Battery, BatteryCharging,
   Mic, MicOff, Camera, ChevronDown, Minus, Plus, CloudSun,
-  ArrowDown, ArrowUp, Trash2, Copy, ExternalLink, FileText, FolderOpen, Upload, X, Check
+  ArrowDown, ArrowUp, Trash2, Copy, ExternalLink, FileText, FolderOpen, Upload, X, Check, Image as ImageIcon, List
 } from 'lucide-react'
 import './island.css'
 
@@ -71,9 +71,11 @@ export const Island: React.FC = () => {
   const [weatherText,  setWeatherText]  = useState('No connection right no...')
 
   // Clipboard, Notifications & Quick Links
-  type ClipItem = { key: string; type: 'text' | 'image'; text?: string; dataUrl?: string; width?: number; height?: number; time: string }
+  type ClipItem = { key: string; type: 'text' | 'image'; text?: string; dataUrl?: string; width?: number; height?: number; time: string; ts: number }
   const [clipItems, setClipItems] = useState<ClipItem[]>([])
   const [copiedClipKey, setCopiedClipKey] = useState<string | null>(null)
+  const [clipFilter, setClipFilter] = useState<'all' | 'images' | 'snippets'>('all')
+  const [clipView, setClipView] = useState<'grid' | 'list'>('grid')
   const [notifs,    setNotifs]    = useState<{ app?: string; title: string; body: string; time: string }[]>([])
   const [liveNotif, setLiveNotif] = useState<{ app?: string; title: string; body: string } | null>(null)
   const [unreadNotif, setUnreadNotif] = useState(false)
@@ -224,7 +226,7 @@ export const Island: React.FC = () => {
       if (!c) return
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       const key = c.type === 'image' ? `img:${c.dataUrl?.slice(0, 80)}:${c.dataUrl?.length}` : `txt:${c.text}`
-      setClipItems(prev => [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now }, ...prev.filter(x => x.key !== key)].slice(0, 12))
+      setClipItems(prev => [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now, ts: Date.now() }, ...prev.filter(x => x.key !== key)].slice(0, 16))
     })
     const offFocus = api.onFocusSync?.((s: { mins: number; secLeft: number; running: boolean }) => {
       if (s?.mins) setFocusMins(s.mins)
@@ -281,17 +283,6 @@ export const Island: React.FC = () => {
     }).catch(() => setWeatherText('Weather unavailable'))
   }, [expanded, tab, api])
 
-  // ── Audio device names for Calls tab ───────────────────────────────────
-  useEffect(() => {
-    if (!expanded || tab !== 'calls' || !navigator.mediaDevices?.enumerateDevices) return
-    navigator.mediaDevices.enumerateDevices().then(devs => {
-      const out = devs.find(d => d.kind === 'audiooutput' && d.label)
-      const inp = devs.find(d => d.kind === 'audioinput' && d.label)
-      if (out?.label) setAudioOutName(out.label)
-      if (inp?.label) setAudioInName(inp.label)
-    }).catch(() => {})
-  }, [expanded, tab])
-
   // ── Clipboard refresh when Clipboard tab opens ─────────────────────────
   useEffect(() => {
     if (!expanded || tab !== 'clipboard') return
@@ -299,7 +290,11 @@ export const Island: React.FC = () => {
       if (!c) return
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       const key = c.type === 'image' ? `img:${c.dataUrl?.slice(0, 80)}:${c.dataUrl?.length}` : `txt:${c.text}`
-      setClipItems(prev => [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now }, ...prev.filter(x => x.key !== key)].slice(0, 12))
+      setClipItems(prev => {
+        const existing = prev.find(x => x.key === key)
+        if (existing) return prev
+        return [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now, ts: Date.now() }, ...prev].slice(0, 16)
+      })
     })
   }, [expanded, tab, api])
 
@@ -1025,48 +1020,151 @@ export const Island: React.FC = () => {
                   )}
 
                   {/* ── 6. CLIPBOARD TAB ── */}
-                  {tab === 'clipboard' && (
-                    <motion.div key="clipboard" className="simple-tab"
-                      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                    >
-                      <div className="simple-header">
-                        <span>Clipboard</span>
-                        {clipItems.length > 0 && (
-                          <button className="simple-clear" onClick={() => setClipItems([])}><Trash2 size={13} /> Clear</button>
-                        )}
-                      </div>
-                      {clipItems.length === 0 ? (
-                        <div className="simple-empty"><Clipboard size={20} /><span>Clipboard is empty</span></div>
-                      ) : (
-                        <div className="simple-list">
-                          {clipItems.map((c) => (
-                            <div key={c.key}
-                              className={`simple-item clickable${c.type === 'image' ? ' clip-img-row' : ''}`}
-                              onClick={() => {
-                                api?.writeClipboard?.(c.type === 'image' ? { type: 'image', dataUrl: c.dataUrl } : c.text)
-                                setCopiedClipKey(c.key)
-                                setTimeout(() => setCopiedClipKey(p => p === c.key ? null : p), 1200)
-                              }}
-                              title="Click to copy to clipboard"
+                  {tab === 'clipboard' && (() => {
+                    const filteredClips = clipItems.filter(c =>
+                      clipFilter === 'all' ? true : clipFilter === 'images' ? c.type === 'image' : c.type === 'text'
+                    )
+                    const fmtClipAge = (ts: number) => {
+                      const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+                      if (sec < 60) return '• Now'
+                      const mins = Math.floor(sec / 60)
+                      if (mins < 60) return `${mins}m`
+                      return `${Math.floor(mins / 60)}h`
+                    }
+                    return (
+                      <motion.div key="clipboard" className="clip-tab"
+                        initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                      >
+                        <div className="clip-topbar">
+                          <div className="clip-filters">
+                            {([
+                              { id: 'all', label: 'All' },
+                              { id: 'images', label: 'Images' },
+                              { id: 'snippets', label: 'Snippets' },
+                            ] as const).map(f => (
+                              <button
+                                key={f.id}
+                                type="button"
+                                className={`clip-filter-pill${clipFilter === f.id ? ' active' : ''}`}
+                                onClick={() => setClipFilter(f.id)}
+                              >
+                                {f.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="clip-top-actions">
+                            {clipItems.length > 0 && (
+                              <button
+                                type="button"
+                                className="clip-icon-btn"
+                                onClick={() => setClipItems([])}
+                                title="Clear clipboard history"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="clip-icon-btn"
+                              onClick={() => setClipView(v => v === 'grid' ? 'list' : 'grid')}
+                              title={clipView === 'grid' ? 'Switch to list view' : 'Switch to card view'}
                             >
-                              {c.type === 'image' && c.dataUrl ? (
-                                <>
-                                  <img src={c.dataUrl} alt="" className="clip-thumb" />
-                                  <div className="clip-img-meta">
-                                    <span className="si-title">Screenshot / Image</span>
-                                    <span className="si-sub">{c.width && c.height ? `${c.width}×${c.height} · ` : ''}{c.time}</span>
-                                  </div>
-                                </>
-                              ) : (
-                                <span className="si-title">{c.text}</span>
-                              )}
-                              <Copy size={13} style={copiedClipKey === c.key ? { color: '#34d399' } : undefined} />
-                            </div>
-                          ))}
+                              {clipView === 'grid' ? <LayoutGrid size={14} /> : <List size={14} />}
+                            </button>
+                          </div>
                         </div>
-                      )}
-                    </motion.div>
-                  )}
+
+                        {filteredClips.length === 0 ? (
+                          <div className="simple-empty">
+                            <Clipboard size={20} />
+                            <span>{clipItems.length === 0 ? 'Clipboard is empty' : `No ${clipFilter} in clipboard`}</span>
+                          </div>
+                        ) : clipView === 'grid' ? (
+                          <div
+                            className="clip-cards-row"
+                            onWheel={(e) => {
+                              if (e.deltaY !== 0) {
+                                e.currentTarget.scrollLeft += e.deltaY
+                              }
+                            }}
+                          >
+                            {filteredClips.map((c, idx) => {
+                              const isHighlighted = copiedClipKey === c.key || (copiedClipKey === null && idx === 0)
+                              const age = fmtClipAge(c.ts)
+                              return (
+                                <button
+                                  key={c.key}
+                                  type="button"
+                                  className={`clip-card${isHighlighted ? ' active' : ''}`}
+                                  onClick={() => {
+                                    api?.writeClipboard?.(c.type === 'image' ? { type: 'image', dataUrl: c.dataUrl } : c.text)
+                                    setCopiedClipKey(c.key)
+                                    setTimeout(() => setCopiedClipKey(p => p === c.key ? null : p), 1400)
+                                  }}
+                                  title="Click to copy to clipboard"
+                                >
+                                  <div className={`clip-card-head ${c.type === 'image' ? 'img' : 'txt'}`}>
+                                    <span className="clip-card-type">
+                                      {c.type === 'image' ? <ImageIcon size={12} strokeWidth={2.2} /> : <FileText size={12} strokeWidth={2.2} />}
+                                      <span>{c.type === 'image' ? 'Image' : 'Snippet'}</span>
+                                    </span>
+                                    <span className={`clip-card-age${age === '• Now' ? ' now' : ''}`}>
+                                      {copiedClipKey === c.key ? 'Copied' : age}
+                                    </span>
+                                  </div>
+
+                                  {c.type === 'image' && c.dataUrl ? (
+                                    <div className="clip-card-img-wrap">
+                                      <img src={c.dataUrl} alt="" className="clip-card-img" draggable={false} />
+                                    </div>
+                                  ) : (
+                                    <div className="clip-card-txt-wrap">
+                                      <span className="clip-card-txt">{c.text}</span>
+                                    </div>
+                                  )}
+
+                                  <div className="clip-card-foot">
+                                    <span>
+                                      {c.type === 'image'
+                                        ? (c.width && c.height ? `${c.width} × ${c.height}` : 'Screenshot')
+                                        : `${c.text?.length ?? 0} chars`}
+                                    </span>
+                                  </div>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ) : (
+                          <div className="simple-list">
+                            {filteredClips.map((c) => (
+                              <div key={c.key}
+                                className={`simple-item clickable${c.type === 'image' ? ' clip-img-row' : ''}`}
+                                onClick={() => {
+                                  api?.writeClipboard?.(c.type === 'image' ? { type: 'image', dataUrl: c.dataUrl } : c.text)
+                                  setCopiedClipKey(c.key)
+                                  setTimeout(() => setCopiedClipKey(p => p === c.key ? null : p), 1200)
+                                }}
+                                title="Click to copy to clipboard"
+                              >
+                                {c.type === 'image' && c.dataUrl ? (
+                                  <>
+                                    <img src={c.dataUrl} alt="" className="clip-thumb" />
+                                    <div className="clip-img-meta">
+                                      <span className="si-title">Screenshot / Image</span>
+                                      <span className="si-sub">{c.width && c.height ? `${c.width}×${c.height} · ` : ''}{c.time}</span>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <span className="si-title">{c.text}</span>
+                                )}
+                                <Copy size={13} style={copiedClipKey === c.key ? { color: '#34d399' } : undefined} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </motion.div>
+                    )
+                  })()}
 
                   {/* ── 7. OTHER UTILITY TABS (Web, Files) ── */}
                   {(tab === 'web' || tab === 'files') && (
