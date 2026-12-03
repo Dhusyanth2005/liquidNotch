@@ -351,7 +351,11 @@ export const Settings: React.FC = () => {
                           title="Toggle album-art ambient background"
                           style={{
                             ...styles.previewPaletteBtn,
-                            ...(previewAmbient ? styles.previewPaletteBtnActive : {}),
+                            ...(previewAmbient ? {
+                              background: `color-mix(in srgb, ${accentColor} 22%, transparent)`,
+                              borderColor: `color-mix(in srgb, ${accentColor} 55%, transparent)`,
+                              color: accentColor,
+                            } : {}),
                           }}
                         >
                           <Palette size={12} strokeWidth={2} />

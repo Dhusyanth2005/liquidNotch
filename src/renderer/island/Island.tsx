@@ -739,6 +739,11 @@ export const Island: React.FC = () => {
                   {tab === 'music' && (
                     <button
                       className={`palette-btn${ambientBg ? ' active' : ''}`}
+                      style={ambientBg ? {
+                        background: `color-mix(in srgb, ${accent} 22%, transparent)`,
+                        borderColor: `color-mix(in srgb, ${accent} 55%, transparent)`,
+                        color: accent
+                      } : undefined}
                       title="Album art ambient background"
                       onClick={() => {
                         setAmbientBg(prev => {
