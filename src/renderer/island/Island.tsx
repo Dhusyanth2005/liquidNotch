@@ -101,7 +101,14 @@ export const Island: React.FC = () => {
   const [liveNotif, setLiveNotif] = useState<{ app?: string; title: string; body: string } | null>(null)
   const [unreadNotif, setUnreadNotif] = useState(false)
   const liveNotifTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  type ReminderItem = { id: string; text: string; time: string; triggerAt: number }
+  type ReminderItem = {
+    id: string
+    text: string
+    time: string
+    triggerAt: number
+    repeat?: 'once' | 'daily' | 'custom'
+    days?: number[]
+  }
   const [reminders, setReminders] = useState<ReminderItem[]>(() => {
     try {
       const saved = localStorage.getItem('ln_reminders')
@@ -111,6 +118,8 @@ export const Island: React.FC = () => {
   })
   const [showReminderForm, setShowReminderForm] = useState(false)
   const [remText, setRemText] = useState('')
+  const [remRepeat, setRemRepeat] = useState<'once' | 'daily' | 'custom'>('once')
+  const [remDays, setRemDays] = useState<number[]>(() => [new Date().getDay()])
   const [remDate, setRemDate] = useState(() => {
     const d = new Date()
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -119,6 +128,18 @@ export const Island: React.FC = () => {
     const d = new Date(Date.now() + 15 * 60_000)
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   })
+  const nextRecurringTrigger = (timeStr: string, repeat: 'daily' | 'custom', days: number[], afterMs = Date.now()) => {
+    const [hh, mm] = timeStr.split(':').map(Number)
+    const allowed = repeat === 'custom' && days.length > 0 ? days : [0, 1, 2, 3, 4, 5, 6]
+    const base = new Date(afterMs)
+    for (let offset = 0; offset <= 7; offset++) {
+      const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset, hh || 0, mm || 0, 0, 0)
+      if (d.getTime() > afterMs && allowed.includes(d.getDay())) {
+        return d.getTime()
+      }
+    }
+    return afterMs + 24 * 60 * 60_000
+  }
   const applyReminderPreset = (mins: number) => {
     const d = new Date(Date.now() + mins * 60_000)
     setRemDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
@@ -341,9 +362,20 @@ export const Island: React.FC = () => {
       const now = Date.now()
       const due = reminders.filter(r => r.triggerAt <= now)
       if (due.length === 0) return
-      const remaining = reminders.filter(r => r.triggerAt > now)
-      setReminders(remaining)
-      localStorage.setItem('ln_reminders', JSON.stringify(remaining))
+      const rescheduled: ReminderItem[] = []
+      for (const r of reminders) {
+        if (r.triggerAt > now) {
+          rescheduled.push(r)
+        } else if (r.repeat === 'daily' || r.repeat === 'custom') {
+          const hhmm = `${String(new Date(r.triggerAt).getHours()).padStart(2, '0')}:${String(new Date(r.triggerAt).getMinutes()).padStart(2, '0')}`
+          rescheduled.push({
+            ...r,
+            triggerAt: nextRecurringTrigger(hhmm, r.repeat, r.days ?? [], now + 1000),
+          })
+        }
+      }
+      setReminders(rescheduled)
+      localStorage.setItem('ln_reminders', JSON.stringify(rescheduled))
       const tStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       due.forEach(r => {
         setNotifs(prev => [{ app: 'Reminder', title: r.text, body: `Reminder · ${r.time}`, time: tStr }, ...prev].slice(0, 20))
@@ -979,6 +1011,22 @@ export const Island: React.FC = () => {
                               <Bell size={13} strokeWidth={2} />
                               <span>Set Reminder</span>
                             </span>
+                            <div className="rem-repeat-seg">
+                              {([
+                                { id: 'once', label: 'Once' },
+                                { id: 'daily', label: 'Every day' },
+                                { id: 'custom', label: 'Custom' },
+                              ] as const).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  className={`rem-repeat-btn${remRepeat === opt.id ? ' active' : ''}`}
+                                  onClick={() => setRemRepeat(opt.id)}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
                             <button
                               type="button"
                               className="rem-close"
@@ -995,20 +1043,47 @@ export const Island: React.FC = () => {
                               e.preventDefault()
                               const clean = remText.trim()
                               if (!clean) return
-                              const [yy, mo, dd] = remDate.split('-').map(Number)
+                              let triggerAt: number
+                              let time: string
                               const [hh, mm] = remCustomTime.split(':').map(Number)
-                              const target = new Date(yy, (mo || 1) - 1, dd || 1, hh || 0, mm || 0, 0, 0)
-                              const triggerAt = target.getTime()
-                              const today = new Date()
-                              const sameDay =
-                                target.getFullYear() === today.getFullYear() &&
-                                target.getMonth() === today.getMonth() &&
-                                target.getDate() === today.getDate()
-                              const tFmt = target.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                              const time = sameDay
-                                ? tFmt
-                                : `${target.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${tFmt}`
-                              const next = [...reminders, { id: String(Date.now()), text: clean, time, triggerAt }]
+                              if (remRepeat === 'once') {
+                                const [yy, mo, dd] = remDate.split('-').map(Number)
+                                const target = new Date(yy, (mo || 1) - 1, dd || 1, hh || 0, mm || 0, 0, 0)
+                                triggerAt = target.getTime()
+                                const today = new Date()
+                                const sameDay =
+                                  target.getFullYear() === today.getFullYear() &&
+                                  target.getMonth() === today.getMonth() &&
+                                  target.getDate() === today.getDate()
+                                const tFmt = target.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                time = sameDay
+                                  ? tFmt
+                                  : `${target.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${tFmt}`
+                              } else {
+                                const daysToUse = remRepeat === 'custom'
+                                  ? (remDays.length > 0 ? remDays : [new Date().getDay()])
+                                  : [0, 1, 2, 3, 4, 5, 6]
+                                triggerAt = nextRecurringTrigger(remCustomTime, remRepeat, daysToUse)
+                                const tFmt = new Date(triggerAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                if (remRepeat === 'daily') {
+                                  time = `Every day · ${tFmt}`
+                                } else {
+                                  const dNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+                                  const dStr = [...daysToUse].sort((a, b) => a - b).map(d => dNames[d]).join(', ')
+                                  time = `${dStr} · ${tFmt}`
+                                }
+                              }
+                              const next: ReminderItem[] = [
+                                ...reminders,
+                                {
+                                  id: String(Date.now()),
+                                  text: clean,
+                                  time,
+                                  triggerAt,
+                                  repeat: remRepeat,
+                                  days: remRepeat === 'custom' ? (remDays.length > 0 ? remDays : [new Date().getDay()]) : undefined,
+                                },
+                              ]
                               setReminders(next)
                               localStorage.setItem('ln_reminders', JSON.stringify(next))
                               setRemText('')
@@ -1022,14 +1097,39 @@ export const Island: React.FC = () => {
                               onChange={(e) => setRemText(e.target.value)}
                               autoFocus
                             />
-                            <div className="rem-dt-row">
-                              <input
-                                type="date"
-                                className="rem-dt-input"
-                                value={remDate}
-                                onChange={(e) => setRemDate(e.target.value)}
-                                aria-label="Reminder date"
-                              />
+                            {remRepeat === 'custom' && (
+                              <div className="rem-days-row">
+                                {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((lbl, idx) => {
+                                  const active = remDays.includes(idx)
+                                  return (
+                                    <button
+                                      key={idx}
+                                      type="button"
+                                      className={`rem-day-btn${active ? ' active' : ''}`}
+                                      onClick={() =>
+                                        setRemDays(prev =>
+                                          prev.includes(idx)
+                                            ? (prev.length > 1 ? prev.filter(d => d !== idx) : prev)
+                                            : [...prev, idx]
+                                        )
+                                      }
+                                    >
+                                      {lbl}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )}
+                            <div className="rem-dt-row" style={remRepeat !== 'once' ? { gridTemplateColumns: '1fr' } : undefined}>
+                              {remRepeat === 'once' && (
+                                <input
+                                  type="date"
+                                  className="rem-dt-input"
+                                  value={remDate}
+                                  onChange={(e) => setRemDate(e.target.value)}
+                                  aria-label="Reminder date"
+                                />
+                              )}
                               <input
                                 type="time"
                                 className="rem-dt-input"

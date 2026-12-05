@@ -2432,14 +2432,134 @@ $kf = @{
     '{F38BF404-1D43-42F2-9305-67DE0B28FC23}' = $env:SystemRoot
 }
 
+$iconCode = @'
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public class AppIconExtractor {
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+    interface IShellItemImageFactory {
+        [PreserveSig] int GetImage(SIZE size, int flags, out IntPtr phbm);
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE { public int cx; public int cy; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAP {
+        public int bmType, bmWidth, bmHeight, bmWidthBytes;
+        public short bmPlanes, bmBitsPixel;
+        public IntPtr bmBits;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER {
+        public int biSize, biWidth, biHeight;
+        public short biPlanes, biBitCount;
+        public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+    [DllImport("gdi32.dll")]
+    static extern int GetObject(IntPtr hObj, int cb, out BITMAP bm);
+    [DllImport("gdi32.dll")]
+    static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint cLines, [Out] byte[] lpvBits, ref BITMAPINFOHEADER lpbmi, uint usage);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")]
+    static extern bool DeleteObject(IntPtr hObject);
+
+    static string ToCenteredPng(Bitmap src, int sz) {
+        int w = src.Width, h = src.Height;
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                if (src.GetPixel(x, y).A > 8) {
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        using (Bitmap dst = new Bitmap(sz, sz, PixelFormat.Format32bppArgb))
+        using (Graphics g = Graphics.FromImage(dst))
+        using (MemoryStream ms = new MemoryStream()) {
+            g.Clear(Color.Transparent);
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            if (maxX >= minX && maxY >= minY) {
+                int cw = maxX - minX + 1;
+                int ch = maxY - minY + 1;
+                float pad = 4f;
+                float avail = sz - pad * 2f;
+                float scale = Math.Min(avail / cw, avail / ch);
+                float dw = cw * scale;
+                float dh = ch * scale;
+                float dx = (sz - dw) / 2f;
+                float dy = (sz - dh) / 2f;
+                g.DrawImage(src, new RectangleF(dx, dy, dw, dh), new RectangleF(minX, minY, cw, ch), GraphicsUnit.Pixel);
+            } else {
+                g.DrawImage(src, 0, 0, sz, sz);
+            }
+            dst.Save(ms, ImageFormat.Png);
+            return Convert.ToBase64String(ms.ToArray());
+        }
+    }
+
+    public static string GetBase64(string appId, int sz) {
+        try {
+            Guid g = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+            IShellItemImageFactory f;
+            SHCreateItemFromParsingName("shell:AppsFolder\\\\" + appId, IntPtr.Zero, ref g, out f);
+            IntPtr hbm;
+            int hr = f.GetImage(new SIZE { cx = sz, cy = sz }, 0, out hbm);
+            if (hr != 0 || hbm == IntPtr.Zero) return "";
+            try {
+                BITMAP bm;
+                if (GetObject(hbm, Marshal.SizeOf(typeof(BITMAP)), out bm) != 0 && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmBitsPixel == 32) {
+                    int w = bm.bmWidth, h = bm.bmHeight;
+                    BITMAPINFOHEADER bi = new BITMAPINFOHEADER();
+                    bi.biSize = Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+                    bi.biWidth = w;
+                    bi.biHeight = -h; // negative = guaranteed top-down regardless of source DIB orientation
+                    bi.biPlanes = 1;
+                    bi.biBitCount = 32;
+                    byte[] pixels = new byte[w * h * 4];
+                    IntPtr hdc = GetDC(IntPtr.Zero);
+                    int got = GetDIBits(hdc, hbm, 0, (uint)h, pixels, ref bi, 0);
+                    ReleaseDC(IntPtr.Zero, hdc);
+                    if (got > 0) {
+                        using (Bitmap copy = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
+                            var bd = copy.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                            Marshal.Copy(pixels, 0, bd.Scan0, pixels.Length);
+                            copy.UnlockBits(bd);
+                            return ToCenteredPng(copy, sz);
+                        }
+                    }
+                }
+                using (Bitmap bmp = Image.FromHbitmap(hbm)) {
+                    return ToCenteredPng(bmp, sz);
+                }
+            } finally {
+                DeleteObject(hbm);
+            }
+        } catch { return ""; }
+    }
+}
+'@
+Add-Type -TypeDefinition $iconCode -ReferencedAssemblies System.Drawing -ErrorAction SilentlyContinue
+
 $seen = @{}
 $list = @()
 foreach ($sa in (Get-StartApps | Sort-Object Name)) {
     $name = [string]$sa.Name
     $id   = [string]$sa.AppID
     if (-not $name -or -not $id) { continue }
-    $nLow = $name.ToLower()
-    if ($nLow -like '*uninstall*' -or $nLow -like '*help*' -or $id -like '*.chm' -or $id -like '*.url' -or $id -like 'http*') { continue }
+    $nLow = $name.ToLower().Trim()
+    if ($nLow -like '*uninstall*' -or $nLow -like '*help*' -or $id -like '*.chm' -or $id -like '*.url' -or $id -like 'http*' -or $id -like 'file:*') { continue }
     if ($seen[$nLow]) { continue }
     $seen[$nLow] = $true
 
@@ -2453,9 +2573,15 @@ foreach ($sa in (Get-StartApps | Sort-Object Name)) {
     }
     if (-not $exePath -and $id -like '*.exe' -and (Test-Path $id)) { $exePath = $id }
     if (-not $exePath -and $lnkMap.ContainsKey($nLow)) { $exePath = $lnkMap[$nLow] }
+    if (-not $exePath -and $id -notlike '*!*' -and $id -notlike 'Chrome*' -and $id -notlike 'Microsoft.Windows.*' -and $id -notlike 'com.*' -and $id -notlike 'org.*' -and $id -notlike 'io.*') {
+        if (Test-Path $id -PathType Container) { continue }
+    }
 
     $iconB64 = ''
-    if (-not $exePath -and $id -like '*!*') {
+    if (([System.Management.Automation.PSTypeName]'AppIconExtractor').Type) {
+        $iconB64 = [AppIconExtractor]::GetBase64($id, 64)
+    }
+    if (-not $iconB64 -and -not $exePath -and $id -like '*!*') {
         $fam = $id.Split('!')[0]
         if ($appxMap.ContainsKey($fam)) {
             $loc = $appxMap[$fam]
@@ -2496,7 +2622,20 @@ ConvertTo-Json -InputObject @($list) -Compress -Depth 2
       return { name, appId, exe: exeBase, icon }
     }))
 
-    _installedAppsCache = apps.filter(a => a.name && a.appId)
+    const BAD_NAME_RX = /(uninstall|uninstaller|\bhelp\b|manual|documentation|release\s*notes|what\s*is\s*new|installation\s*notes|license|\breadme\b|\bfaq\b|website|\bvisit\b|\babout\b|check\s*for\s*updates|reset\s*preferences|reset\s*utility|\bskinned\b|install\s*additional\s*tools|module\s*docs|command\s*prompt\s*for|\(x86\)|powershell\s*ise|component\s*services|defragment|disk\s*cleanup|event\s*viewer|iscsi\s*initiator|steps\s*recorder|system\s*configuration|system\s*information|performance\s*monitor|voice\s*access|windows\s*memory\s*diagnostic|windows\s*tools|character\s*map|firewall\s*with\s*advanced|stack\s*builder|virtual\s*network\s*editor|configure\s*java|feedback\s*hub|get\s*started|click\s*to\s*do|microsoft\s*family|visual\s*studio\s*installer|wsl\s*settings|^\s*documents\s*$|git\s*(bash|cmd|gui)|^msys2\b|mingw\s*installation|odbc\s*data\s*sources|office\s*language|postman\s*agent|^postgis\b|^postgresql\b|^pgpointcloud\b|^pgrouting\b|^pgsphere\b|pgadmin\s*doc|reload\s*configuration|node\.js\s*command\s*prompt|python\s*3\.\d+\s*\(64-bit\)|^idle\s*\(python|sql\s*shell|narrator|magnifier|on-screen\s*keyboard|live\s*captions|quick\s*assist|recovery\s*drive|resource\s*monitor|registry\s*editor|wireless\s*display|windows\s*backup|microsoft\s*azure)/i
+    const BAD_ID_RX = /(\.chm|\.url|\.html?|\.pdf|\.txt|\.rtf|\.msc|\.bat|\.cmd)$|^(https?|file):/i
+    const isWantedApp = (a: InstalledApp) => {
+      if (!a.name || !a.appId || !a.icon) return false
+      const n = a.name.toLowerCase().trim()
+      if (BAD_NAME_RX.test(n) || BAD_ID_RX.test(a.appId)) return false
+      if (n.includes('mysql') && !n.includes('workbench')) return false
+      if ((/^pg/i.test(n) || n.includes('postgres') || n.includes('postgis')) && !n.includes('pgadmin 4')) return false
+      if (n.includes('vlc') && n !== 'vlc media player') return false
+      if (n.includes('powershell') && n !== 'windows powershell') return false
+      return true
+    }
+
+    _installedAppsCache = apps.filter(isWantedApp)
     return _installedAppsCache
   },
 

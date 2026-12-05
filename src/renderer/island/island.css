@@ -318,10 +318,37 @@ html, body, #root {
   overflow: hidden;
 }
 .rem-head {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
   font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.92);
 }
 .rem-head-left { display: inline-flex; align-items: center; gap: 6px; }
+.rem-repeat-seg {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px; border-radius: 999px;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.1);
+  margin-left: auto;
+}
+.rem-repeat-btn {
+  height: 20px; padding: 0 9px; border-radius: 999px; border: none;
+  background: transparent; color: rgba(255,255,255,0.65);
+  font-size: 10.5px; font-weight: 500; cursor: pointer;
+}
+.rem-repeat-btn.active {
+  background: #ffffff; color: #09090d; font-weight: 600;
+}
+.rem-days-row {
+  display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px;
+}
+.rem-day-btn {
+  height: 24px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.12);
+  background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.72);
+  font-size: 10.5px; font-weight: 600; cursor: pointer;
+}
+.rem-day-btn.active {
+  background: #ffffff; border-color: #ffffff; color: #09090d;
+}
 .rem-close {
   width: 22px; height: 22px; border-radius: 50%; border: none;
   background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.75);
