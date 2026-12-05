@@ -1,4 +1,5 @@
 import { app, ipcMain, clipboard, shell, dialog, nativeImage, net } from 'electron'
+import { basename } from 'path'
 import { spawn } from 'child_process'
 import { readFileSync } from 'fs'
 import os from 'os'
@@ -217,6 +218,25 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
       return text
     } catch { return null }
   })
+function readCopiedFile(): { type: 'file'; filePath: string; text: string } | null {
+  try {
+    const raw = clipboard.readBuffer('FileNameW')
+    if (raw && raw.length > 0) {
+      const filePath = raw.toString('ucs2').split('\0')[0].trim()
+      if (filePath) return { type: 'file', filePath, text: basename(filePath) }
+    }
+    const uriList = clipboard.read('text/uri-list')?.trim()
+    if (uriList) {
+      const first = uriList.split(/\r?\n/).find(l => l && !l.startsWith('#') && /^file:\/\//i.test(l))
+      if (first) {
+        const decoded = decodeURIComponent(first.replace(/^file:\/\/\/?/i, '')).replace(/\//g, '\\').trim()
+        if (decoded) return { type: 'file', filePath: decoded, text: basename(decoded) }
+      }
+    }
+  } catch { /* ignore */ }
+  return null
+}
+
   ipcMain.handle('clipboard:read', () => {
     const img = clipboard.readImage()
     if (!img.isEmpty()) {
@@ -224,15 +244,19 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
       const out = sz.width > 640 ? img.resize({ width: 640 }) : img
       return { type: 'image', dataUrl: out.toDataURL(), width: sz.width, height: sz.height }
     }
+    const fileItem = readCopiedFile()
+    if (fileItem) return fileItem
     const text = clipboard.readText()
     return text && text.trim() ? { type: 'text', text } : null
   })
-  ipcMain.handle('clipboard:write', (_e, item: string | { type: 'text' | 'image'; text?: string; dataUrl?: string }) => {
+  ipcMain.handle('clipboard:write', (_e, item: string | { type: 'text' | 'image' | 'file'; text?: string; dataUrl?: string; filePath?: string }) => {
     if (typeof item === 'string') {
       clipboard.writeText(item)
     } else if (item?.type === 'image' && item.dataUrl) {
       const img = nativeImage.createFromDataURL(item.dataUrl)
       if (!img.isEmpty()) clipboard.writeImage(img)
+    } else if (item?.type === 'file' && item.filePath) {
+      native.copyFileToClipboard(item.filePath)
     } else if (item?.text) {
       clipboard.writeText(item.text)
     }
@@ -308,6 +332,15 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
       if (sig !== lastClipSig) {
         lastClipSig = sig
         island.webContents.send('clipboard:changed', { type: 'image', dataUrl, width: sz.width, height: sz.height })
+      }
+      return
+    }
+    const fileItem = readCopiedFile()
+    if (fileItem) {
+      const sig = `file:${fileItem.filePath}`
+      if (sig !== lastClipSig) {
+        lastClipSig = sig
+        island.webContents.send('clipboard:changed', fileItem)
       }
       return
     }

@@ -2583,7 +2583,14 @@ while ($true) {
   /** Copy a file to Windows clipboard (CF_HDROP) so Ctrl+V pastes the file */
   copyFileToClipboard(filePath: string): void {
     const escaped = filePath.replace(/'/g, "''")
-    runPSSync(`Set-Clipboard -LiteralPath '${escaped}' -ErrorAction SilentlyContinue`)
+    spawnSync(
+      'powershell.exe',
+      [
+        '-STA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+        `Add-Type -AssemblyName System.Windows.Forms; $c = New-Object System.Collections.Specialized.StringCollection; [void]$c.Add('${escaped}'); [System.Windows.Forms.Clipboard]::SetFileDropList($c)`
+      ],
+      { encoding: 'utf8', timeout: 4000, windowsHide: true }
+    )
   },
 
   /** Get current Windows desktop wallpaper resized as a data URL for ambient animation */

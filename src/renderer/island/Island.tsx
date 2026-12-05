@@ -6,9 +6,10 @@ import {
   SkipBack, SkipForward, Play, Pause,
   Wifi, Bluetooth, Moon, Volume2, VolumeX, Sun, Battery, BatteryCharging,
   Mic, MicOff, Camera, ChevronDown, Minus, Plus, CloudSun,
-  ArrowDown, ArrowUp, Trash2, Copy, ExternalLink, FileText, FolderOpen, Upload, X, Check, Image as ImageIcon, List
+  ArrowDown, ArrowUp, Trash2, Copy, ExternalLink, FileText, FolderOpen, Upload, X, Check, Image as ImageIcon, List, Link2, RotateCcw, Cloud, CloudRain, CloudLightning, CloudSnow
 } from 'lucide-react'
 import './island.css'
+import FileTypeIcon from './FileTypeIcon'
 
 interface MediaInfo {
   title: string; artist: string; album: string
@@ -71,15 +72,88 @@ export const Island: React.FC = () => {
   const [weatherText,  setWeatherText]  = useState('No connection right no...')
 
   // Clipboard, Notifications & Quick Links
-  type ClipItem = { key: string; type: 'text' | 'image'; text?: string; dataUrl?: string; width?: number; height?: number; time: string; ts: number }
+  type ClipItem = { key: string; type: 'text' | 'image' | 'link' | 'file'; text?: string; filePath?: string; dataUrl?: string; width?: number; height?: number; time: string; ts: number }
   const [clipItems, setClipItems] = useState<ClipItem[]>([])
   const [copiedClipKey, setCopiedClipKey] = useState<string | null>(null)
-  const [clipFilter, setClipFilter] = useState<'all' | 'images' | 'snippets'>('all')
+  const [clipFilter, setClipFilter] = useState<'all' | 'images' | 'snippets' | 'links' | 'files'>('all')
   const [clipView, setClipView] = useState<'grid' | 'list'>('grid')
+
+  const normalizeClip = (c: any): ClipItem | null => {
+    if (!c) return null
+    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    if (c.type === 'image') {
+      const key = `img:${c.dataUrl?.slice(0, 80)}:${c.dataUrl?.length}`
+      return { key, type: 'image', dataUrl: c.dataUrl, width: c.width, height: c.height, time: now, ts: Date.now() }
+    }
+    if (c.type === 'file' && c.filePath) {
+      const name = c.text || c.filePath.split(/[\\\/]/).pop() || c.filePath
+      return { key: `file:${c.filePath}`, type: 'file', filePath: c.filePath, text: name, time: now, ts: Date.now() }
+    }
+    const raw = String(c.text ?? '')
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    if (/^https?:\/\/\S+$/i.test(trimmed)) {
+      return { key: `link:${trimmed}`, type: 'link', text: trimmed, time: now, ts: Date.now() }
+    }
+    return { key: `txt:${raw}`, type: 'text', text: raw, time: now, ts: Date.now() }
+  }
   const [notifs,    setNotifs]    = useState<{ app?: string; title: string; body: string; time: string }[]>([])
   const [liveNotif, setLiveNotif] = useState<{ app?: string; title: string; body: string } | null>(null)
   const [unreadNotif, setUnreadNotif] = useState(false)
   const liveNotifTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  type ReminderItem = { id: string; text: string; time: string; triggerAt: number }
+  const [reminders, setReminders] = useState<ReminderItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('ln_reminders')
+      if (saved) return JSON.parse(saved)
+    } catch { /* ignore */ }
+    return []
+  })
+  const [showReminderForm, setShowReminderForm] = useState(false)
+  const [remText, setRemText] = useState('')
+  const [remDate, setRemDate] = useState(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  })
+  const [remCustomTime, setRemCustomTime] = useState(() => {
+    const d = new Date(Date.now() + 15 * 60_000)
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  })
+  const applyReminderPreset = (mins: number) => {
+    const d = new Date(Date.now() + mins * 60_000)
+    setRemDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
+    setRemCustomTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)
+  }
+  const [activeReminder, setActiveReminder] = useState<ReminderItem | null>(null)
+  const [failedFavs, setFailedFavs] = useState<Record<string, boolean>>({})
+  const LINK_BRAND_RGB: Record<string, string> = {
+    'youtube.com': '255, 40, 40',
+    'youtu.be': '255, 40, 40',
+    'mail.google.com': '234, 67, 53',
+    'gmail.com': '234, 67, 53',
+    'google.com': '66, 133, 244',
+    'claude.ai': '217, 119, 87',
+    'anthropic.com': '217, 119, 87',
+    'chatgpt.com': '16, 163, 127',
+    'openai.com': '16, 163, 127',
+    'miro.com': '255, 208, 47',
+    'figma.com': '162, 89, 255',
+    'discord.com': '88, 101, 242',
+    'spotify.com': '30, 215, 96',
+    'reddit.com': '255, 69, 0',
+    'linkedin.com': '10, 102, 194',
+    'slack.com': '224, 30, 90',
+    'linear.app': '94, 106, 210',
+    'twitch.tv': '145, 70, 255',
+    'netflix.com': '229, 9, 20',
+  }
+  const getLinkTintRgb = (host: string): string | undefined => {
+    const h = host.toLowerCase()
+    if (LINK_BRAND_RGB[h]) return LINK_BRAND_RGB[h]
+    const matched = Object.keys(LINK_BRAND_RGB).find(k => h.endsWith(`.${k}`))
+    return matched ? LINK_BRAND_RGB[matched] : undefined
+  }
+
   const [quickLinks, setQuickLinks] = useState<{ name: string; url: string }[]>(() => {
     try {
       const saved = localStorage.getItem('ln_quick_links')
@@ -139,8 +213,9 @@ export const Island: React.FC = () => {
 
   const handleMouseEnter = useCallback(() => {
     if (leaveTimer.current) { clearTimeout(leaveTimer.current); leaveTimer.current = null }
+    if (activeReminder) return
     doExpand()
-  }, [doExpand])
+  }, [doExpand, activeReminder])
 
   const handleMouseLeave = useCallback(() => {
     if (camActive || openAudioMenu) return
@@ -163,9 +238,11 @@ export const Island: React.FC = () => {
 
   // ── Resize BrowserWindow ───────────────────────────────────────────────
   useEffect(() => {
-    const h = expanded ? (openAudioMenu === 'mic' ? EXP_H + 105 : EXP_H) : PILL_H
-    api?.resizeIsland?.(expanded ? EXP_W : PILL_W, h)
-  }, [expanded, openAudioMenu, api])
+    const w = expanded ? EXP_W : activeReminder ? 480 : PILL_W
+    const expH = tab === 'dashboard' && showReminderForm ? EXP_H + 50 : openAudioMenu === 'mic' ? EXP_H + 105 : EXP_H
+    const h = expanded ? expH : activeReminder ? 74 : PILL_H
+    api?.resizeIsland?.(w, h)
+  }, [expanded, activeReminder, openAudioMenu, tab, showReminderForm, api])
 
   // ── Load controls data ─────────────────────────────────────────────────
   const loadControls = useCallback(async () => {
@@ -223,10 +300,9 @@ export const Island: React.FC = () => {
       liveNotifTimer.current = setTimeout(() => setLiveNotif(null), 4500)
     })
     const offClip = api.onClipboardChanged?.((c: any) => {
-      if (!c) return
-      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      const key = c.type === 'image' ? `img:${c.dataUrl?.slice(0, 80)}:${c.dataUrl?.length}` : `txt:${c.text}`
-      setClipItems(prev => [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now, ts: Date.now() }, ...prev.filter(x => x.key !== key)].slice(0, 16))
+      const item = normalizeClip(c)
+      if (!item) return
+      setClipItems(prev => [item, ...prev.filter(x => x.key !== item.key)].slice(0, 16))
     })
     const offFocus = api.onFocusSync?.((s: { mins: number; secLeft: number; running: boolean }) => {
       if (s?.mins) setFocusMins(s.mins)
@@ -258,6 +334,29 @@ export const Island: React.FC = () => {
     return () => clearInterval(id)
   }, [timerRunning, focusMins])
 
+  // ── Reminder trigger check ─────────────────────────────────────────────
+  useEffect(() => {
+    if (reminders.length === 0) return
+    const check = () => {
+      const now = Date.now()
+      const due = reminders.filter(r => r.triggerAt <= now)
+      if (due.length === 0) return
+      const remaining = reminders.filter(r => r.triggerAt > now)
+      setReminders(remaining)
+      localStorage.setItem('ln_reminders', JSON.stringify(remaining))
+      const tStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      due.forEach(r => {
+        setNotifs(prev => [{ app: 'Reminder', title: r.text, body: `Reminder · ${r.time}`, time: tStr }, ...prev].slice(0, 20))
+        setUnreadNotif(true)
+      })
+      doCollapse()
+      setActiveReminder(due[0])
+    }
+    check()
+    const id = setInterval(check, 2000)
+    return () => clearInterval(id)
+  }, [reminders])
+
   // ── System stats polling when Dashboard tab is open ────────────────────
   useEffect(() => {
     if (!expanded || tab !== 'dashboard') return
@@ -287,28 +386,31 @@ export const Island: React.FC = () => {
   useEffect(() => {
     if (!expanded || tab !== 'clipboard') return
     api?.readClipboard?.().then((c: any) => {
-      if (!c) return
-      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      const key = c.type === 'image' ? `img:${c.dataUrl?.slice(0, 80)}:${c.dataUrl?.length}` : `txt:${c.text}`
+      const item = normalizeClip(c)
+      if (!item) return
       setClipItems(prev => {
-        const existing = prev.find(x => x.key === key)
+        const existing = prev.find(x => x.key === item.key)
         if (existing) return prev
-        return [{ key, type: c.type, text: c.text, dataUrl: c.dataUrl, width: c.width, height: c.height, time: now, ts: Date.now() }, ...prev].slice(0, 16)
+        return [item, ...prev].slice(0, 16)
       })
     })
   }, [expanded, tab, api])
 
-  // ── Load file thumbnails/icons for File Shelf ──────────────────────────
+  // ── Load file thumbnails/icons for File Shelf & Clipboard files ────────
   useEffect(() => {
-    if (!api?.getFilePreview || shelfFiles.length === 0) return
-    shelfFiles.forEach(f => {
-      if (filePreviews[f.path]) return
-      api.getFilePreview(f.path).then((url: string) => {
-        if (url) setFilePreviews(prev => ({ ...prev, [f.path]: url }))
+    if (!api?.getFilePreview) return
+    const paths = [
+      ...shelfFiles.map(f => f.path),
+      ...clipItems.filter(c => c.type === 'file' && c.filePath).map(c => c.filePath!),
+    ]
+    paths.forEach(p => {
+      if (filePreviews[p]) return
+      api.getFilePreview(p).then((url: string) => {
+        if (url) setFilePreviews(prev => ({ ...prev, [p]: url }))
       }).catch(() => {})
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shelfFiles, tab])
+  }, [shelfFiles, clipItems, tab])
 
   // ── Cleanup camera stream on tab leave / collapse ──────────────────────
   useEffect(() => {
@@ -616,9 +718,9 @@ export const Island: React.FC = () => {
           }
         }}
         animate={{
-          width:        expanded ? EXP_W : PILL_W,
-          height:       expanded ? EXP_H : PILL_H,
-          borderRadius: expanded ? 28    : 999,
+          width:        expanded ? EXP_W : activeReminder ? 480 : PILL_W,
+          height:       expanded ? (tab === 'dashboard' && showReminderForm ? EXP_H + 50 : EXP_H) : activeReminder ? 74 : PILL_H,
+          borderRadius: expanded ? 28    : activeReminder ? 24  : 999,
         }}
         transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
         style={{ originX: '50%', originY: 0 }}
@@ -647,9 +749,53 @@ export const Island: React.FC = () => {
           )}
         </AnimatePresence>
 
+        {/* ── Active Reminder Alert Banner ── */}
+        <AnimatePresence>
+          {!expanded && activeReminder && (
+            <motion.div
+              key={`rem-alert-${activeReminder.id}`}
+              className="rem-alert-banner"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: { delay: 0.06, duration: 0.14 } }}
+              exit={{ opacity: 0, transition: { duration: 0.08 } }}
+            >
+              <div className="rem-alert-ico">
+                <Bell size={19} strokeWidth={1.8} />
+              </div>
+              <div className="rem-alert-txt">
+                <span className="rem-alert-title">{activeReminder.text}</span>
+                <span className="rem-alert-sub">Reminder · {activeReminder.time}</span>
+              </div>
+              <div className="rem-alert-actions">
+                <button
+                  type="button"
+                  className="rem-btn-snooze"
+                  onClick={() => {
+                    const triggerAt = Date.now() + 10 * 60_000
+                    const time = new Date(triggerAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    const next = [...reminders, { id: String(Date.now()), text: activeReminder.text, time, triggerAt }]
+                    setReminders(next)
+                    localStorage.setItem('ln_reminders', JSON.stringify(next))
+                    setActiveReminder(null)
+                  }}
+                >
+                  Snooze 10 min
+                </button>
+                <button
+                  type="button"
+                  className="rem-btn-done"
+                  onClick={() => setActiveReminder(null)}
+                >
+                  Done
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* ── Collapsed pill content ── */}
         <AnimatePresence>
-          {!expanded && (
+          {!expanded && !activeReminder && (
             <motion.div
               key="pill-inner"
               className="pill-content"
@@ -659,7 +805,7 @@ export const Island: React.FC = () => {
             >
               {liveNotif ? (
                 <div className="pill-media" onClick={() => { setTab('notifications'); setUnreadNotif(false); doExpand() }}>
-                  <div className="pill-art-placeholder" style={{ background: 'rgba(244, 114, 182, 0.2)', color: '#f472b6' }}>
+                  <div className="pill-art-placeholder" style={{ background: 'rgba(255, 255, 255, 0.14)', color: '#ffffff' }}>
                     <Bell size={12} strokeWidth={2.2} />
                   </div>
                   <div className="pill-track-wrap">
@@ -724,7 +870,7 @@ export const Island: React.FC = () => {
                       >
                         <Icon size={15} strokeWidth={active ? 2.2 : 1.75} />
                         {id === 'notifications' && unreadNotif && !active && (
-                          <span className="tabbar-dot" style={{ background: '#f472b6', top: 3, right: 4, bottom: 'auto' }} />
+                          <span className="tabbar-dot" style={{ background: '#ffffff', top: 3, right: 4, bottom: 'auto' }} />
                         )}
                         {active && <span className="tabbar-dot" style={{ background: accent }} />}
                       </button>
@@ -826,34 +972,235 @@ export const Island: React.FC = () => {
                       initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.12 }}
                     >
-                      <CalendarCard />
-                      <FocusTimerCard
-                        mins={focusMins}
-                        secLeft={timerSec}
-                        running={timerRunning}
-                        onToggle={() => {
-                          doCollapse()
-                          api?.openFocus?.(focusMins, timerSec > 0 ? timerSec : focusMins * 60)
-                        }}
-                        onDelta={(d) => {
-                          const next = Math.max(5, Math.min(90, focusMins + d))
-                          setFocusMins(next)
-                          if (!timerRunning) setTimerSec(next * 60)
-                        }}
-                      />
-                      <div className="dash-card weather-card">
-                        <CloudSun size={24} strokeWidth={1.6} className="weather-icon" />
-                        <div className="weather-text">
-                          <span className="weather-title">Weather</span>
-                          <span className="weather-sub">{weatherText}</span>
-                        </div>
-                      </div>
-                      <SystemMonitorCard cpu={cpuHist} gpu={gpuHist} ram={ramHist} />
+                      {showReminderForm ? (
+                        <div className="dash-reminder-panel">
+                          <div className="rem-head">
+                            <span className="rem-head-left">
+                              <Bell size={13} strokeWidth={2} />
+                              <span>Set Reminder</span>
+                            </span>
+                            <button
+                              type="button"
+                              className="rem-close"
+                              onClick={() => setShowReminderForm(false)}
+                              title="Back to Dashboard"
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
 
-                      {/* Center floating Bell button */}
-                      <button className="dash-center-bell" onClick={() => setTab('notifications')} title="Notifications">
-                        <Bell size={16} strokeWidth={1.8} />
-                      </button>
+                          <form
+                            className="rem-form"
+                            onSubmit={(e) => {
+                              e.preventDefault()
+                              const clean = remText.trim()
+                              if (!clean) return
+                              const [yy, mo, dd] = remDate.split('-').map(Number)
+                              const [hh, mm] = remCustomTime.split(':').map(Number)
+                              const target = new Date(yy, (mo || 1) - 1, dd || 1, hh || 0, mm || 0, 0, 0)
+                              const triggerAt = target.getTime()
+                              const today = new Date()
+                              const sameDay =
+                                target.getFullYear() === today.getFullYear() &&
+                                target.getMonth() === today.getMonth() &&
+                                target.getDate() === today.getDate()
+                              const tFmt = target.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                              const time = sameDay
+                                ? tFmt
+                                : `${target.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${tFmt}`
+                              const next = [...reminders, { id: String(Date.now()), text: clean, time, triggerAt }]
+                              setReminders(next)
+                              localStorage.setItem('ln_reminders', JSON.stringify(next))
+                              setRemText('')
+                              setShowReminderForm(false)
+                            }}
+                          >
+                            <input
+                              className="rem-input"
+                              placeholder="Reminder title (e.g. Stand-up with team)"
+                              value={remText}
+                              onChange={(e) => setRemText(e.target.value)}
+                              autoFocus
+                            />
+                            <div className="rem-dt-row">
+                              <input
+                                type="date"
+                                className="rem-dt-input"
+                                value={remDate}
+                                onChange={(e) => setRemDate(e.target.value)}
+                                aria-label="Reminder date"
+                              />
+                              <input
+                                type="time"
+                                className="rem-dt-input"
+                                value={remCustomTime}
+                                onChange={(e) => setRemCustomTime(e.target.value)}
+                                aria-label="Reminder time"
+                              />
+                            </div>
+                            <div className="rem-row">
+                              {([
+                                { label: '+5m', mins: 5 },
+                                { label: '+15m', mins: 15 },
+                                { label: '+30m', mins: 30 },
+                                { label: '+1h', mins: 60 },
+                              ]).map((p) => (
+                                <button
+                                  key={p.label}
+                                  type="button"
+                                  className="rem-chip"
+                                  onClick={() => applyReminderPreset(p.mins)}
+                                >
+                                  {p.label}
+                                </button>
+                              ))}
+                              <button type="submit" className="rem-save" disabled={!remText.trim()}>
+                                Set Reminder
+                              </button>
+                            </div>
+                          </form>
+
+                          {reminders.length > 0 && (
+                            <div className="rem-list">
+                              {reminders.map((r) => (
+                                <span key={r.id} className="rem-pill">
+                                  <span>{r.text}</span>
+                                  <span className="rem-pill-time">{r.time}</span>
+                                  <button
+                                    type="button"
+                                    className="rem-pill-del"
+                                    onClick={() => {
+                                      const next = reminders.filter(x => x.id !== r.id)
+                                      setReminders(next)
+                                      localStorage.setItem('ln_reminders', JSON.stringify(next))
+                                    }}
+                                    title="Delete reminder"
+                                  >
+                                    <X size={10} />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <CalendarCard />
+                          <FocusTimerCard
+                            mins={focusMins}
+                            secLeft={timerSec}
+                            running={timerRunning}
+                            onToggle={() => {
+                              doCollapse()
+                              api?.openFocus?.(focusMins, timerSec > 0 ? timerSec : focusMins * 60)
+                            }}
+                            onReset={() => {
+                              setTimerRunning(false)
+                              setTimerSec(focusMins * 60)
+                            }}
+                            onDelta={(d) => {
+                              const next = Math.max(5, Math.min(90, focusMins + d))
+                              setFocusMins(next)
+                              if (!timerRunning) setTimerSec(next * 60)
+                            }}
+                          />
+                          {(() => {
+                            const m = weatherText.match(/(-?\d+\s*°)[CF]?\s*·\s*(.+)/i)
+                            const tempStr = m ? m[1].replace(/\s+/g, '') : '--°'
+                            const condStr = m ? m[2] : weatherText
+                            const tempNum = m ? parseInt(m[1], 10) : NaN
+                            const low = condStr.toLowerCase()
+                            const hr = new Date().getHours()
+                            const isNight = hr < 6 || hr >= 18
+                            const isStorm = /storm|thunder/.test(low)
+                            const isRain = /rain|drizzle|shower/.test(low)
+                            const isSnow = /snow|sleet|ice/.test(low)
+                            const isCloud = /cloud|fog|mist|overcast/.test(low)
+
+                            let bg = 'linear-gradient(135deg, #2563eb 0%, #38bdf8 60%, #0ea5e9 100%)'
+                            let border = 'rgba(125, 211, 252, 0.32)'
+                            let WeatherIco = Sun
+                            let icoColor = '#fde047'
+
+                            if (isNight) {
+                              if (isStorm) {
+                                bg = 'linear-gradient(135deg, #1e1b4b 0%, #0f172a 60%, #05070c 100%)'
+                                border = 'rgba(129, 140, 248, 0.25)'
+                                WeatherIco = CloudLightning
+                                icoColor = '#fde047'
+                              } else if (isRain) {
+                                bg = 'linear-gradient(135deg, #0c192c 0%, #111827 60%, #05070c 100%)'
+                                border = 'rgba(96, 165, 250, 0.22)'
+                                WeatherIco = CloudRain
+                                icoColor = '#93c5fd'
+                              } else if (isSnow) {
+                                bg = 'linear-gradient(135deg, #1e293b 0%, #0f172a 60%, #09090b 100%)'
+                                border = 'rgba(226, 232, 240, 0.22)'
+                                WeatherIco = CloudSnow
+                                icoColor = '#e2e8f0'
+                              } else if (isCloud) {
+                                bg = 'linear-gradient(135deg, #1e293b 0%, #18181b 60%, #09090b 100%)'
+                                border = 'rgba(255, 255, 255, 0.14)'
+                                WeatherIco = Cloud
+                                icoColor = '#cbd5e1'
+                              } else {
+                                bg = 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 58%, #09090b 100%)'
+                                border = 'rgba(165, 180, 252, 0.24)'
+                                WeatherIco = Moon
+                                icoColor = '#fef08a'
+                              }
+                            } else {
+                              if (isStorm) {
+                                bg = 'linear-gradient(135deg, #312e81 0%, #1e1b4b 60%, #09090b 100%)'
+                                border = 'rgba(129, 140, 248, 0.28)'
+                                WeatherIco = CloudLightning
+                                icoColor = '#fde047'
+                              } else if (isRain) {
+                                bg = 'linear-gradient(135deg, #1b4b84 0%, #132c50 58%, #0c1729 100%)'
+                                border = 'rgba(96, 165, 250, 0.25)'
+                                WeatherIco = CloudRain
+                                icoColor = '#bfdbfe'
+                              } else if (isSnow) {
+                                bg = 'linear-gradient(135deg, #475569 0%, #334155 60%, #1e293b 100%)'
+                                border = 'rgba(226, 232, 240, 0.28)'
+                                WeatherIco = CloudSnow
+                                icoColor = '#f8fafc'
+                              } else if (isCloud) {
+                                bg = 'linear-gradient(135deg, #475569 0%, #334155 58%, #1e293b 100%)'
+                                border = 'rgba(148, 163, 184, 0.26)'
+                                WeatherIco = CloudSun
+                                icoColor = '#e2e8f0'
+                              }
+                            }
+
+                            return (
+                              <div className="dash-card weather-card" style={{ background: bg, borderColor: border }}>
+                                <div className="weather-top">
+                                  <WeatherIco size={28} strokeWidth={1.7} className="weather-icon" style={{ color: icoColor }} />
+                                  <span className="weather-temp">{tempStr}</span>
+                                </div>
+                                <div className="weather-bottom">
+                                  <span className="weather-sub">{condStr}</span>
+                                  {!isNaN(tempNum) && (
+                                    <span className="weather-hl">H {tempNum + 2}°  L {tempNum - 3}°</span>
+                                  )}
+                                </div>
+                              </div>
+                            )
+                          })()}
+                          <SystemMonitorCard cpu={cpuHist} gpu={gpuHist} ram={ramHist} />
+
+                          {/* Center floating Bell button -> Reminder creator */}
+                          <button
+                            className="dash-center-bell"
+                            onClick={() => setShowReminderForm(true)}
+                            title={reminders.length > 0 ? `Set reminder (${reminders.length} active)` : 'Set reminder'}
+                          >
+                            <Bell size={16} strokeWidth={1.8} />
+                            {reminders.length > 0 && <span className="dash-bell-badge" />}
+                          </button>
+                        </>
+                      )}
                     </motion.div>
                   )}
 
@@ -1026,15 +1373,43 @@ export const Island: React.FC = () => {
 
                   {/* ── 6. CLIPBOARD TAB ── */}
                   {tab === 'clipboard' && (() => {
-                    const filteredClips = clipItems.filter(c =>
-                      clipFilter === 'all' ? true : clipFilter === 'images' ? c.type === 'image' : c.type === 'text'
-                    )
+                    const filteredClips = clipItems.filter(c => {
+                      if (clipFilter === 'all') return true
+                      if (clipFilter === 'images') return c.type === 'image'
+                      if (clipFilter === 'snippets') return c.type === 'text'
+                      if (clipFilter === 'links') return c.type === 'link'
+                      return c.type === 'file'
+                    })
+                    const copyClipItem = (c: ClipItem) => {
+                      if (c.type === 'image') api?.writeClipboard?.({ type: 'image', dataUrl: c.dataUrl })
+                      else if (c.type === 'file') api?.writeClipboard?.({ type: 'file', filePath: c.filePath, text: c.text })
+                      else api?.writeClipboard?.(c.text)
+                      setCopiedClipKey(c.key)
+                      setTimeout(() => setCopiedClipKey(p => p === c.key ? null : p), 1400)
+                    }
                     const fmtClipAge = (ts: number) => {
                       const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
                       if (sec < 60) return '• Now'
                       const mins = Math.floor(sec / 60)
                       if (mins < 60) return `${mins}m`
                       return `${Math.floor(mins / 60)}h`
+                    }
+                    const clipHeadMeta = (c: ClipItem) => {
+                      if (c.type === 'image') return { cls: 'img', label: 'Image', Icon: ImageIcon }
+                      if (c.type === 'link') return { cls: 'lnk', label: 'Link', Icon: Link2 }
+                      if (c.type === 'file') return { cls: 'fil', label: 'File', Icon: Folder }
+                      return { cls: 'txt', label: 'Snippet', Icon: FileText }
+                    }
+                    const clipFootText = (c: ClipItem) => {
+                      if (c.type === 'image') return c.width && c.height ? `${c.width} × ${c.height}` : 'Screenshot'
+                      if (c.type === 'link') {
+                        try { return new URL(c.text || '').hostname.replace(/^www\./, '') } catch { return 'URL' }
+                      }
+                      if (c.type === 'file') {
+                        const ext = c.text?.includes('.') ? c.text.split('.').pop()?.toUpperCase() : ''
+                        return ext ? `${ext} file` : 'File'
+                      }
+                      return `${c.text?.length ?? 0} chars`
                     }
                     return (
                       <motion.div key="clipboard" className="clip-tab"
@@ -1046,6 +1421,8 @@ export const Island: React.FC = () => {
                               { id: 'all', label: 'All' },
                               { id: 'images', label: 'Images' },
                               { id: 'snippets', label: 'Snippets' },
+                              { id: 'links', label: 'Links' },
+                              { id: 'files', label: 'Files' },
                             ] as const).map(f => (
                               <button
                                 key={f.id}
@@ -1096,22 +1473,19 @@ export const Island: React.FC = () => {
                             {filteredClips.map((c, idx) => {
                               const isHighlighted = copiedClipKey === c.key || (copiedClipKey === null && idx === 0)
                               const age = fmtClipAge(c.ts)
+                              const head = clipHeadMeta(c)
                               return (
                                 <button
                                   key={c.key}
                                   type="button"
                                   className={`clip-card${isHighlighted ? ' active' : ''}`}
-                                  onClick={() => {
-                                    api?.writeClipboard?.(c.type === 'image' ? { type: 'image', dataUrl: c.dataUrl } : c.text)
-                                    setCopiedClipKey(c.key)
-                                    setTimeout(() => setCopiedClipKey(p => p === c.key ? null : p), 1400)
-                                  }}
+                                  onClick={() => copyClipItem(c)}
                                   title="Click to copy to clipboard"
                                 >
-                                  <div className={`clip-card-head ${c.type === 'image' ? 'img' : 'txt'}`}>
+                                  <div className={`clip-card-head ${head.cls}`}>
                                     <span className="clip-card-type">
-                                      {c.type === 'image' ? <ImageIcon size={12} strokeWidth={2.2} /> : <FileText size={12} strokeWidth={2.2} />}
-                                      <span>{c.type === 'image' ? 'Image' : 'Snippet'}</span>
+                                      <head.Icon size={12} strokeWidth={2.2} />
+                                      <span>{head.label}</span>
                                     </span>
                                     <span className={`clip-card-age${age === '• Now' ? ' now' : ''}`}>
                                       {copiedClipKey === c.key ? 'Copied' : age}
@@ -1122,6 +1496,17 @@ export const Island: React.FC = () => {
                                     <div className="clip-card-img-wrap">
                                       <img src={c.dataUrl} alt="" className="clip-card-img" draggable={false} />
                                     </div>
+                                  ) : c.type === 'file' ? (
+                                    <div className="clip-card-txt-wrap" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 5, textAlign: 'center' }}>
+                                      <FileTypeIcon
+                                        name={c.text || ''}
+                                        preview={c.filePath ? filePreviews[c.filePath] : undefined}
+                                        size="sm"
+                                      />
+                                      <span className="clip-card-txt" style={{ WebkitLineClamp: 2, lineClamp: 2, wordBreak: 'break-all' }}>
+                                        {c.text}
+                                      </span>
+                                    </div>
                                   ) : (
                                     <div className="clip-card-txt-wrap">
                                       <span className="clip-card-txt">{c.text}</span>
@@ -1129,11 +1514,7 @@ export const Island: React.FC = () => {
                                   )}
 
                                   <div className="clip-card-foot">
-                                    <span>
-                                      {c.type === 'image'
-                                        ? (c.width && c.height ? `${c.width} × ${c.height}` : 'Screenshot')
-                                        : `${c.text?.length ?? 0} chars`}
-                                    </span>
+                                    <span>{clipFootText(c)}</span>
                                   </div>
                                 </button>
                               )
@@ -1141,30 +1522,32 @@ export const Island: React.FC = () => {
                           </div>
                         ) : (
                           <div className="simple-list">
-                            {filteredClips.map((c) => (
-                              <div key={c.key}
-                                className={`simple-item clickable${c.type === 'image' ? ' clip-img-row' : ''}`}
-                                onClick={() => {
-                                  api?.writeClipboard?.(c.type === 'image' ? { type: 'image', dataUrl: c.dataUrl } : c.text)
-                                  setCopiedClipKey(c.key)
-                                  setTimeout(() => setCopiedClipKey(p => p === c.key ? null : p), 1200)
-                                }}
-                                title="Click to copy to clipboard"
-                              >
-                                {c.type === 'image' && c.dataUrl ? (
-                                  <>
-                                    <img src={c.dataUrl} alt="" className="clip-thumb" />
-                                    <div className="clip-img-meta">
-                                      <span className="si-title">Screenshot / Image</span>
-                                      <span className="si-sub">{c.width && c.height ? `${c.width}×${c.height} · ` : ''}{c.time}</span>
+                            {filteredClips.map((c) => {
+                              const head = clipHeadMeta(c)
+                              return (
+                                <div key={c.key}
+                                  className={`simple-item clickable${c.type === 'image' ? ' clip-img-row' : ''}`}
+                                  onClick={() => copyClipItem(c)}
+                                  title="Click to copy to clipboard"
+                                >
+                                  {c.type === 'image' && c.dataUrl ? (
+                                    <>
+                                      <img src={c.dataUrl} alt="" className="clip-thumb" />
+                                      <div className="clip-img-meta">
+                                        <span className="si-title">Screenshot / Image</span>
+                                        <span className="si-sub">{c.width && c.height ? `${c.width}×${c.height} · ` : ''}{c.time}</span>
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
+                                      <head.Icon size={13} style={{ flexShrink: 0, opacity: 0.75 }} />
+                                      <span className="si-title">{c.text}</span>
                                     </div>
-                                  </>
-                                ) : (
-                                  <span className="si-title">{c.text}</span>
-                                )}
-                                <Copy size={13} style={copiedClipKey === c.key ? { color: '#34d399' } : undefined} />
-                              </div>
-                            ))}
+                                  )}
+                                  <Copy size={13} style={copiedClipKey === c.key ? { color: '#34d399' } : undefined} />
+                                </div>
+                              )
+                            })}
                           </div>
                         )}
                       </motion.div>
@@ -1210,12 +1593,31 @@ export const Island: React.FC = () => {
                               let host = ''
                               try { host = new URL(l.url).hostname.replace(/^www\./, '') } catch { host = l.url }
                               const fav = host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : ''
+                              const rgb = host ? getLinkTintRgb(host) : undefined
+                              const cardStyle: React.CSSProperties = rgb
+                                ? {
+                                    background: `linear-gradient(135deg, rgba(${rgb}, 0.24), rgba(${rgb}, 0.08))`,
+                                    borderColor: `rgba(${rgb}, 0.32)`,
+                                  }
+                                : {
+                                    background: 'linear-gradient(135deg, rgba(255,255,255,0.09), rgba(255,255,255,0.04))',
+                                    borderColor: 'rgba(255,255,255,0.1)',
+                                  }
                               return (
                                 <div key={`${l.name}-${idx}`} className="quick-pill-card"
+                                  style={cardStyle}
                                   onClick={() => api?.openExternal?.(l.url)}>
-                                  <div className="quick-pill-fav">
-                                    {fav
-                                      ? <img src={fav} alt="" className="quick-fav-img" onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none' }} />
+                                  <div
+                                    className="quick-pill-fav"
+                                    style={rgb ? { background: `rgba(${rgb}, 0.22)` } : undefined}
+                                  >
+                                    {fav && !failedFavs[host]
+                                      ? <img
+                                          src={fav}
+                                          alt=""
+                                          className="quick-fav-img"
+                                          onError={() => setFailedFavs(prev => ({ ...prev, [host]: true }))}
+                                        />
                                       : <Globe size={15} />}
                                   </div>
                                   <div className="quick-pill-txt">
@@ -1279,8 +1681,6 @@ export const Island: React.FC = () => {
                             >
                               {shelfFiles.map((f, idx) => {
                                 const preview = filePreviews[f.path]
-                                const isImg = /\.(png|jpe?g|webp|gif|bmp|ico|jfif)$/i.test(f.name)
-                                const ext = f.name.includes('.') ? f.name.split('.').pop()?.toUpperCase() : ''
                                 return (
                                   <div key={f.path} className="shelf-card"
                                     draggable
@@ -1321,12 +1721,7 @@ export const Island: React.FC = () => {
                                     </div>
 
                                     <div className="shelf-card-preview">
-                                      {preview ? (
-                                        <img src={preview} alt="" className={isImg ? 'shelf-thumb-img' : 'shelf-thumb-ico'} />
-                                      ) : (
-                                        <FileText size={26} className="shelf-ico" />
-                                      )}
-                                      {!isImg && ext && <span className="shelf-ext">{ext}</span>}
+                                      <FileTypeIcon name={f.name} preview={preview} />
                                     </div>
                                     <span className="shelf-card-name">{f.name}</span>
                                   </div>
@@ -1540,31 +1935,42 @@ const CalendarCard: React.FC = () => {
 }
 
 const FocusTimerCard: React.FC<{
-  mins: number; secLeft: number; running: boolean; onToggle: () => void; onDelta: (d: number) => void
-}> = ({ mins, secLeft, running, onToggle, onDelta }) => {
+  mins: number; secLeft: number; running: boolean; onToggle: () => void; onReset: () => void; onDelta: (d: number) => void
+}> = ({ mins, secLeft, running, onToggle, onReset, onDelta }) => {
   const total = mins * 60
   const frac = total > 0 ? secLeft / total : 1
   const r = 24; const c = 2 * Math.PI * r
+  const angle = -Math.PI / 2 + frac * Math.PI * 2
+  const tipX = 29 + r * Math.cos(angle)
+  const tipY = 29 + r * Math.sin(angle)
   return (
     <div className="dash-card focus-card">
       <div className="focus-ring-wrap">
         <svg width="58" height="58" viewBox="0 0 58 58">
-          <circle cx="29" cy="29" r={r} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="4" />
-          <circle cx="29" cy="29" r={r} fill="none" stroke="#f472b6" strokeWidth="4"
+          <circle cx="29" cy="29" r={r} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="3.5" />
+          <circle cx="29" cy="29" r={r} fill="none" stroke="#ffffff" strokeWidth="3.5"
             strokeDasharray={c} strokeDashoffset={c * (1 - frac)}
             strokeLinecap="round" transform="rotate(-90 29 29)" />
+          <circle cx={tipX} cy={tipY} r="2.6" fill="#ffffff" />
         </svg>
         <span className="focus-time">{fmtTime(secLeft)}</span>
       </div>
       <div className="focus-right">
-        <span className="focus-title">Focus timer</span>
+        <span className="focus-title">Focus</span>
         <span className="focus-sub">{mins} + 5 min</span>
         <div className="focus-btns">
-          <button className="focus-play" onClick={onToggle}>
+          <button className="focus-play" onClick={onToggle} title={running ? 'Pause' : 'Start Focus'}>
             {running ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
           </button>
-          <button className="focus-step" onClick={() => onDelta(-5)}><Minus size={12} /></button>
-          <button className="focus-step" onClick={() => onDelta(5)}><Plus size={12} /></button>
+          <button className="focus-step" onClick={() => onDelta(-5)} title="Subtract 5 min">
+            <Minus size={12} />
+          </button>
+          <button className="focus-step" onClick={() => onDelta(5)} title="Add 5 min">
+            <Plus size={12} />
+          </button>
+          <button className="focus-step" onClick={onReset} title="Reset">
+            <RotateCcw size={12} />
+          </button>
         </div>
       </div>
     </div>
@@ -1591,7 +1997,7 @@ const SystemMonitorCard: React.FC<{ cpu: number[]; gpu: number[]; ram: number[] 
   <div className="dash-card sys-card">
     <div className="sys-row">
       <span className="sys-lbl">CPU</span>
-      <SparkLine data={cpu} color="#f472b6" />
+      <SparkLine data={cpu} color="#ffffff" />
       <span className="sys-val">{cpu[cpu.length - 1]}%</span>
     </div>
     <div className="sys-row">

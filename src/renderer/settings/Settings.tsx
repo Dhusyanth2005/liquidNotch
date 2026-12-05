@@ -1,5 +1,17 @@
-import React, { useMemo, useState } from 'react'
-import { motion, type MotionStyle } from 'framer-motion'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import '@fontsource/inter/400.css'
+import '@fontsource/inter/500.css'
+import '@fontsource/inter/600.css'
+import '@fontsource/inter/700.css'
+import {
+  AnimatePresence,
+  motion,
+  useMotionValue,
+  useSpring,
+  useTransform,
+  type MotionStyle,
+  type MotionValue,
+} from 'framer-motion'
 import {
   SlidersHorizontal,
   Palette,
@@ -22,10 +34,16 @@ import {
   SkipForward,
   Plus,
   Headphones,
+  Volume2,
+  MicVocal,
+  Wifi,
+  Battery,
+  Terminal,
   Settings as SettingsIcon,
   type LucideIcon,
 } from 'lucide-react'
 import previewCover from './preview-cover.jpg'
+import GradualBlur from '../shared/GradualBlur'
 
 type Tab =
   | 'general'
@@ -66,6 +84,15 @@ const tabs: { id: Tab; label: string }[] = [
 const APP_VERSION = '0.1.0'
 
 type SurfaceId = 'forest' | 'black' | 'glass' | 'white' | 'lavender' | 'acrylic'
+type ProgressStyleId = 'wavy' | 'line' | 'comet' | 'segmented' | 'eq'
+
+const PROGRESS_STYLES: { id: ProgressStyleId; label: string }[] = [
+  { id: 'wavy', label: 'Wavy' },
+  { id: 'line', label: 'Line' },
+  { id: 'comet', label: 'Comet' },
+  { id: 'segmented', label: 'Segmented' },
+  { id: 'eq', label: 'Waveform' },
+]
 
 const ACCENT_PRESETS = [
   { name: 'Sky', hex: '#38bdf8' },
@@ -78,12 +105,12 @@ const ACCENT_PRESETS = [
 ]
 
 const FONT_OPTIONS = [
-  { id: 'segoe', label: 'Segoe UI', family: "'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif" },
-  { id: 'sf', label: 'SF Pro', family: "-apple-system, 'SF Pro Display', system-ui, sans-serif" },
+  { id: 'segoe', label: 'Segoe UI', family: "'Segoe UI', system-ui, sans-serif" },
+  { id: 'bahnschrift', label: 'Bahnschrift', family: "'Bahnschrift', sans-serif" },
+  { id: 'calibri', label: 'Calibri', family: "'Calibri', sans-serif" },
+  { id: 'candara', label: 'Candara', family: "'Candara', sans-serif" },
+  { id: 'mono', label: 'Cascadia', family: "'Cascadia Mono', 'Cascadia Code', 'Consolas', monospace" },
   { id: 'inter', label: 'Inter', family: "'Inter', 'Segoe UI', sans-serif" },
-  { id: 'poppins', label: 'Poppins', family: "'Poppins', 'Segoe UI', sans-serif" },
-  { id: 'mono', label: 'Cascadia Mono', family: "'Cascadia Code', 'JetBrains Mono', monospace" },
-  { id: 'serif', label: 'Georgia', family: "Georgia, 'Times New Roman', serif" },
 ]
 
 const SURFACE_OPTIONS: {
@@ -155,17 +182,31 @@ export const Settings: React.FC = () => {
   const [tab, setTab] = useState<Tab>('general')
   const [query, setQuery] = useState('')
   const [previewState, setPreviewState] = useState<'resting' | 'open'>('resting')
+  const [notchMode, setNotchMode] = useState<'notch' | 'island'>('island')
+  const [taskbarMode, setTaskbarMode] = useState<'floating' | 'docked' | 'blurred'>('floating')
+  const [showDockedEffect, setShowDockedEffect] = useState(true)
+  const [taskbarAutoHide, setTaskbarAutoHide] = useState(true)
+  const dockMouseX = useMotionValue(Infinity)
+  const [showRestingTitle, setShowRestingTitle] = useState(true)
+  const [showVolumeControl, setShowVolumeControl] = useState(true)
+  const [showLyrics, setShowLyrics] = useState(true)
+  const [openAtMusic, setOpenAtMusic] = useState(true)
+  const [progressStyle, setProgressStyle] = useState<ProgressStyleId>('wavy')
+  const [previewVol, setPreviewVol] = useState(72)
   const [previewAmbient, setPreviewAmbient] = useState(false)
   const [runAtStartup, setRunAtStartup] = useState(false)
 
   // Appearance UI state (no backend wiring yet)
+  const [autoAccent, setAutoAccent] = useState(true)
   const [accentColor, setAccentColor] = useState('#38bdf8')
   const [fontId, setFontId] = useState('segoe')
   const [cornerRadius, setCornerRadius] = useState(18)
   const [surface, setSurface] = useState<SurfaceId>('forest')
 
+  const effectiveAccent = autoAccent ? '#e89b6c' : accentColor
   const activeFont = FONT_OPTIONS.find((f) => f.id === fontId) ?? FONT_OPTIONS[0]
   const activeSurface = SURFACE_OPTIONS.find((s) => s.id === surface) ?? SURFACE_OPTIONS[0]
+  const isLight = surface === 'white'
 
   const visibleTabs = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -175,7 +216,29 @@ export const Settings: React.FC = () => {
   const activeLabel = tabs.find((t) => t.id === tab)?.label ?? ''
 
   return (
-    <div style={styles.root}>
+    <div
+      style={{
+        ...styles.root,
+        background: activeSurface.bg,
+        border: activeSurface.border,
+        color: activeSurface.text,
+        fontFamily: activeFont.family,
+        ...({
+          '--ln-text': activeSurface.text,
+          '--ln-sub': activeSurface.subText,
+          '--ln-hair': isLight ? 'rgba(0,0,0,0.09)' : 'rgba(255,255,255,0.08)',
+          '--ln-border-md': isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)',
+          '--ln-card': isLight ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.035)',
+          '--ln-chip': isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.04)',
+          '--ln-chip-active': isLight ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.16)',
+          '--ln-chip-border-active': isLight ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.42)',
+          '--ln-seg-active-bg': isLight ? '#111115' : '#ffffff',
+          '--ln-seg-active-fg': isLight ? '#ffffff' : '#000000',
+          '--ln-toggle-off': isLight ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.14)',
+          '--ln-toggle-on': isLight ? 'rgba(0,0,0,0.42)' : 'rgba(255,255,255,0.42)',
+        } as React.CSSProperties),
+      }}
+    >
       {/* Title bar (drag region) */}
       <header style={styles.titlebar}>
         <div style={styles.brand}>
@@ -216,13 +279,16 @@ export const Settings: React.FC = () => {
                   key={t.id}
                   onClick={() => setTab(t.id)}
                   whileTap={{ scale: 0.98 }}
-                  style={{ ...styles.tabBtn, color: active ? '#fff' : 'rgba(255,255,255,0.62)' } as MotionStyle}
+                  style={{ ...styles.tabBtn, color: active ? activeSurface.text : activeSurface.subText } as MotionStyle}
                 >
                   {active && (
                     <motion.span
                       layoutId="tab-highlight"
                       transition={{ type: 'spring', stiffness: 500, damping: 40 }}
-                      style={styles.tabHighlight as MotionStyle}
+                      style={{
+                        ...styles.tabHighlight,
+                        background: isLight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.1)',
+                      } as MotionStyle}
                     />
                   )}
                   <span style={styles.tabIcon}>
@@ -239,214 +305,562 @@ export const Settings: React.FC = () => {
         {/* Content */}
         <main style={styles.content}>
           {/* Live preview slot (hidden on General) */}
-          {tab !== 'general' && (
+          {tab !== 'general' && tab === 'taskbar' ? (() => {
+            const isDocked = taskbarMode === 'docked'
+            const isBlurred = taskbarMode === 'blurred'
+            const tbEar = 10
+            const tbH = 52
+            const tbR = Math.min(cornerRadius, 18)
+
+            return (
             <div style={styles.preview}>
-              <div style={styles.previewStage}>
-                {previewState === 'resting' ? (
-                  <div
-                    style={{
-                      ...styles.previewNotchPill,
-                      background: activeSurface.bg,
-                      border: activeSurface.border,
-                      color: activeSurface.text,
-                      borderRadius: cornerRadius,
-                      fontFamily: activeFont.family,
-                    }}
-                  >
-                    <img src={previewCover} alt="Album cover" style={styles.previewArtMiniImg} />
-                    <div style={styles.previewTrackCol}>
-                      <span style={{ ...styles.previewTrackTitle, color: activeSurface.text }}>
-                        Blinding Lights
-                      </span>
-                      <span style={{ ...styles.previewTrackArtist, color: activeSurface.subText }}>
-                        The Weeknd
-                      </span>
-                    </div>
-                    <div style={styles.previewEq}>
-                      {[7, 13, 9, 12].map((h, i) => (
-                        <span
-                          key={i}
-                          style={{ ...styles.previewEqBar, height: h, background: accentColor }}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    style={{
-                      ...styles.previewNotchOpen,
-                      background: activeSurface.bg,
-                      border: activeSurface.border,
-                      color: activeSurface.text,
-                      borderRadius: cornerRadius,
-                      fontFamily: activeFont.family,
-                      position: 'relative',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    {previewAmbient && (
-                      <div style={styles.previewAmbientBg} aria-hidden>
-                        <motion.div
-                          animate={{
-                            transform: [
-                              'translate(-15%, -10%) scale(1.1) rotate(0deg)',
-                              'translate(20%, 10%) scale(1.25) rotate(120deg)',
-                              'translate(-5%, 20%) scale(1) rotate(240deg)',
-                              'translate(-15%, -10%) scale(1.1) rotate(360deg)',
-                            ],
-                          }}
-                          transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
-                          style={{
-                            ...styles.previewAmbientBlob,
-                            backgroundImage: `url(${previewCover})`,
-                          }}
-                        />
-                        <motion.div
-                          animate={{
-                            transform: [
-                              'translate(20%, 15%) scale(1.2) rotate(0deg)',
-                              'translate(-15%, -5%) scale(1) rotate(-140deg)',
-                              'translate(10%, -15%) scale(1.15) rotate(-260deg)',
-                              'translate(20%, 15%) scale(1.2) rotate(-360deg)',
-                            ],
-                          }}
-                          transition={{ duration: 11, repeat: Infinity, ease: 'easeInOut' }}
-                          style={{
-                            ...styles.previewAmbientBlob,
-                            opacity: 0.72,
-                            backgroundImage: `url(${previewCover})`,
-                          }}
-                        />
-                        <div style={styles.previewAmbientScrim} />
-                      </div>
-                    )}
-
-                    {/* Exact Island panel-tabbar */}
-                    <div style={{ ...styles.previewTabBar, position: 'relative', zIndex: 1 }}>
-                      <div style={styles.previewTabSpacer} />
-                      <div style={styles.previewTabCenter}>
-                        {[Music, Globe, Bell, Folder, Clipboard, LayoutGrid, SlidersHorizontal, Headphones].map((Ico, idx) => (
-                          <span
-                            key={idx}
-                            style={{
-                              ...styles.previewTabBtn,
-                              color: idx === 0 ? activeSurface.text : activeSurface.subText,
-                            }}
-                          >
-                            <Ico size={13} strokeWidth={2} />
-                            {idx === 0 && (
-                              <span style={{ ...styles.previewTabActiveDot, background: accentColor }} />
-                            )}
-                          </span>
-                        ))}
-                        <span style={styles.previewTabSep} />
-                        <span style={{ ...styles.previewTabBtn, color: activeSurface.subText }}>
-                          <SettingsIcon size={13} strokeWidth={2} />
-                        </span>
-                      </div>
-                      <div style={styles.previewTabRight}>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewAmbient((v) => !v)}
-                          title="Toggle album-art ambient background"
-                          style={{
-                            ...styles.previewPaletteBtn,
-                            ...(previewAmbient ? {
-                              background: `color-mix(in srgb, ${accentColor} 22%, transparent)`,
-                              borderColor: `color-mix(in srgb, ${accentColor} 55%, transparent)`,
-                              color: accentColor,
-                            } : {}),
-                          }}
-                        >
-                          <Palette size={12} strokeWidth={2} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Exact Island music-tab */}
-                    <div style={{ ...styles.previewMusicTab, position: 'relative', zIndex: 1 }}>
-                      <div style={styles.previewOpenRow}>
-                        <div style={styles.previewArtWrap}>
-                          <img src={previewCover} alt="Album cover" style={styles.previewArtImg} />
-                          <span style={{ ...styles.previewArtBadge, background: accentColor }}>
-                            <Music size={11} color="#09090d" strokeWidth={2.4} />
-                          </span>
-                        </div>
-
-                        <div style={styles.previewTrackInfo}>
-                          <div style={{ fontSize: 15, fontWeight: 700, color: activeSurface.text }}>
-                            Blinding Lights
-                          </div>
-                          <div style={{ fontSize: 12, color: activeSurface.subText }}>
-                            The Weeknd
-                          </div>
-                        </div>
-
-                        <div style={styles.previewMediaBtns}>
-                          <SkipBack size={15} fill={activeSurface.text} color={activeSurface.text} />
-                          <Pause size={20} fill={activeSurface.text} color={activeSurface.text} />
-                          <SkipForward size={15} fill={activeSurface.text} color={activeSurface.text} />
-                        </div>
-                      </div>
-
-                      {/* Full-width wavy progress bar + timestamps */}
-                      <div style={styles.previewWaveBlock}>
-                        <div style={styles.previewWaveBar}>
-                          <svg width="100%" height="14" viewBox="0 0 440 14" preserveAspectRatio="none">
-                            <path
-                              d="M0 7 Q7 2 14 7 T28 7 T42 7 T56 7 T70 7 T84 7 T98 7 T112 7 T126 7 T140 7 T154 7 T168 7 T182 7 T196 7 T210 7 T224 7 T238 7 T252 7 T266 7 T280 7 T294 7 T308 7 T322 7 T336 7 T350 7 T364 7"
-                              fill="none"
-                              stroke={accentColor}
-                              strokeWidth="2.2"
-                              strokeLinecap="round"
-                            />
-                            <line
-                              x1="364"
-                              y1="7"
-                              x2="440"
-                              y2="7"
-                              stroke={surface === 'white' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.22)'}
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                            />
-                            <rect
-                              x="362"
-                              y="1.5"
-                              width="3"
-                              height="11"
-                              rx="1.5"
-                              fill={activeSurface.text}
-                            />
-                          </svg>
-                        </div>
-                        <div style={styles.previewTimeRow}>
-                          <span style={{ fontSize: 10.5, color: activeSurface.subText }}>3:39</span>
-                          <span style={{ fontSize: 10.5, color: activeSurface.subText }}>-0:23</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+              <div
+                style={{
+                  ...styles.previewStage,
+                  position: 'relative',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'flex-end',
+                  justifyContent: 'center',
+                  paddingTop: 0,
+                  paddingBottom: isDocked ? 0 : isBlurred ? 8 : 18,
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                }}
+              >
+                {isBlurred && (
+                  <GradualBlur
+                    position="bottom"
+                    height="92px"
+                    strength={2.4}
+                    layers={8}
+                    curve="bezier"
+                    exponential
+                    saturation={1.2}
+                    tint={isLight ? 'rgba(244, 244, 248, 0.58)' : 'rgba(10, 10, 16, 0.58)'}
+                    zIndex={1}
+                  />
                 )}
+                <div
+                  style={{
+                    position: 'relative',
+                    zIndex: 2,
+                    width: 'auto',
+                    height: tbH,
+                    maxWidth: '100%',
+                  }}
+                >
+                  {isDocked && (
+                    <DockedWaveBackdrop
+                      mouseX={dockMouseX}
+                      enabled={showDockedEffect}
+                      height={tbH}
+                      ear={tbEar}
+                      radius={tbR}
+                      fill={activeSurface.bg}
+                      stroke={isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)'}
+                    />
+                  )}
+                  {/* Exact LiquidNotch Taskbar pill / docked notch / blurred edge */}
+                  <div
+                    onMouseMove={(e) => {
+                      if ((taskbarMode === 'floating' || taskbarMode === 'docked') && showDockedEffect) {
+                        dockMouseX.set(e.clientX)
+                      }
+                    }}
+                    onMouseLeave={() => dockMouseX.set(Infinity)}
+                    style={{
+                      ...styles.tbPill,
+                      position: 'relative',
+                      zIndex: 1,
+                      width: '100%',
+                      background: isDocked || isBlurred ? 'transparent' : activeSurface.bg,
+                      border: isDocked || isBlurred ? 'none' : `1px solid ${activeSurface.border}`,
+                      borderRadius: isDocked || isBlurred ? 0 : 22,
+                      backdropFilter: isDocked || isBlurred ? 'none' : 'blur(28px) saturate(140%)',
+                      WebkitBackdropFilter: isDocked || isBlurred ? 'none' : 'blur(28px) saturate(140%)',
+                      padding: isDocked ? `8px ${tbEar + 14}px` : '8px 14px',
+                      boxShadow: isDocked || isBlurred ? 'none' : '0 10px 30px rgba(0,0,0,0.4)',
+                      fontFamily: activeFont.family,
+                      color: activeSurface.text,
+                    }}
+                  >
+                    {/* App Launcher (2x2 grid icon) */}
+                    <DockIcon
+                      mouseX={dockMouseX}
+                      enabled={!isBlurred && showDockedEffect}
+                      title="Applications"
+                      isLight={isLight}
+                    >
+                      <svg width="24" height="24" viewBox="0 0 100 100" fill="none">
+                        <rect x="6" y="6" width="40" height="40" rx="11" fill="#0B5ED7" />
+                        <rect x="9" y="6" width="37" height="37" rx="10" fill="#0D8BFF" />
+                        <rect x="54" y="6" width="40" height="40" rx="11" fill="#0B5ED7" />
+                        <rect x="57" y="6" width="37" height="37" rx="10" fill="#0D8BFF" />
+                        <rect x="6" y="54" width="40" height="40" rx="11" fill="#0B5ED7" />
+                        <rect x="9" y="54" width="37" height="37" rx="10" fill="#0D8BFF" />
+                        <rect x="54" y="54" width="40" height="40" rx="11" fill="#CBD5E1" />
+                        <rect x="57" y="54" width="37" height="37" rx="10" fill="#E2E8F0" />
+                      </svg>
+                    </DockIcon>
+
+                    <div style={{ ...styles.tbDivider, background: isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)' }} />
+
+                    {/* Sample pinned + running apps */}
+                    {[
+                      { name: 'Explorer', bg: 'linear-gradient(135deg, #f59e0b, #d97706)', Icon: Folder },
+                      { name: 'Browser', bg: 'linear-gradient(135deg, #38bdf8, #2563eb)', Icon: Globe },
+                      { name: 'Terminal', bg: 'linear-gradient(135deg, #334155, #0f172a)', Icon: Terminal },
+                      { name: 'Music', bg: 'linear-gradient(135deg, #ec4899, #be185d)', Icon: Music },
+                    ].map((app) => (
+                      <DockIcon
+                        key={app.name}
+                        mouseX={dockMouseX}
+                        enabled={!isBlurred && showDockedEffect}
+                        title={app.name}
+                        bg={app.bg}
+                        isLight={isLight}
+                      >
+                        <app.Icon size={16} color="#fff" strokeWidth={2} />
+                      </DockIcon>
+                    ))}
+
+                    <div style={{ ...styles.tbDivider, background: isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)' }} />
+
+                    {/* Recycle Bin */}
+                    <DockIcon
+                      mouseX={dockMouseX}
+                      enabled={!isBlurred && showDockedEffect}
+                      title="Recycle Bin"
+                      isLight={isLight}
+                    >
+                      <svg
+                        width="17"
+                        height="17"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke={activeSurface.subText}
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <polyline points="3 6 5 6 21 6" />
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                        <path d="M10 11v6" />
+                        <path d="M14 11v6" />
+                        <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                      </svg>
+                    </DockIcon>
+
+                    {/* Wi-Fi + Speaker + Battery */}
+                    <div style={{ ...styles.tbTrayStatus, color: activeSurface.text }}>
+                      <Wifi size={13} strokeWidth={2} />
+                      <Volume2 size={13} strokeWidth={2} />
+                      <span style={styles.tbBatWrap}>
+                        <Battery size={14} strokeWidth={2} />
+                        <span style={styles.tbBatPct}>94%</span>
+                      </span>
+                    </div>
+
+                    {/* Date, Time & Notification Bell */}
+                    <div style={{ ...styles.tbTrayDt, color: activeSurface.text }}>
+                      <div style={styles.tbDtStack}>
+                        <span style={styles.tbTime}>12:42</span>
+                        <span style={{ ...styles.tbDate, color: activeSurface.subText }}>05-12-2026</span>
+                      </div>
+                      <Bell size={13} strokeWidth={2} style={{ color: activeSurface.subText }} />
+                    </div>
+                  </div>
+                </div>
               </div>
               <div style={styles.previewBar}>
                 <span style={styles.previewCaption}>Live preview</span>
-                <div style={styles.segment}>
-                  {(['resting', 'open'] as const).map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => setPreviewState(s)}
-                      style={{
-                        ...styles.segmentBtn,
-                        ...(previewState === s ? styles.segmentBtnActive : {}),
-                      }}
-                    >
-                      {s === 'resting' ? 'Resting' : 'Open'}
-                    </button>
-                  ))}
-                </div>
               </div>
             </div>
-          )}
+            )
+          })() : tab !== 'general' && (() => {
+            const isNotch = notchMode === 'notch'
+            const ear = 10
+            const restW = showRestingTitle ? (isNotch ? 240 : 220) : (isNotch ? 148 : 128)
+            const w = previewState === 'resting' ? restW : (isNotch ? 510 : 490)
+            const h = previewState === 'resting' ? 36 : 214
+            const r = Math.min(cornerRadius, h / 2 - 1)
+            const notchPath = `M 0,0 Q ${ear},0 ${ear},${ear} L ${ear},${h - r} Q ${ear},${h} ${ear + r},${h} L ${w - ear - r},${h} Q ${w - ear},${h} ${w - ear},${h - r} L ${w - ear},${ear} Q ${w - ear},0 ${w},0`
+            const clipPathCss = isNotch ? `path('${notchPath} Z')` : undefined
+
+            return (
+              <div style={styles.preview}>
+                <div
+                  style={{
+                    ...styles.previewStage,
+                    paddingTop: isNotch ? 0 : 22,
+                  }}
+                >
+                  <div
+                    style={{
+                      position: 'relative',
+                      width: w,
+                      height: h,
+                      clipPath: clipPathCss,
+                    }}
+                  >
+                    {previewState === 'resting' ? (
+                      <div
+                        style={{
+                          ...styles.previewNotchPill,
+                          width: '100%',
+                          height: '100%',
+                          padding: isNotch ? `0 ${ear + 10}px` : '0 10px',
+                          background: activeSurface.bg,
+                          border: isNotch ? 'none' : activeSurface.border,
+                          boxShadow: isNotch ? 'none' : '0 10px 30px rgba(0,0,0,0.45)',
+                          backdropFilter: isNotch ? 'none' : 'blur(28px) saturate(140%)',
+                          color: activeSurface.text,
+                          borderRadius: isNotch ? 0 : cornerRadius,
+                          fontFamily: activeFont.family,
+                        }}
+                      >
+                        <img src={previewCover} alt="Album cover" style={styles.previewArtMiniImg} />
+                        {showRestingTitle && (
+                          <div style={styles.previewTrackCol}>
+                            <span style={{ ...styles.previewTrackTitle, color: activeSurface.text }}>
+                              Blinding Lights
+                            </span>
+                            <span style={{ ...styles.previewTrackArtist, color: activeSurface.subText }}>
+                              The Weeknd
+                            </span>
+                          </div>
+                        )}
+                        <div style={styles.previewEq}>
+                          {[7, 13, 9, 12].map((barH, i) => (
+                            <span
+                              key={i}
+                              style={{ ...styles.previewEqBar, height: barH, background: effectiveAccent }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          ...styles.previewNotchOpen,
+                          width: '100%',
+                          height: '100%',
+                          padding: isNotch ? `8px ${ear + 14}px 12px` : '8px 14px 12px',
+                          background: activeSurface.bg,
+                          border: isNotch ? 'none' : activeSurface.border,
+                          boxShadow: isNotch ? 'none' : '0 14px 36px rgba(0,0,0,0.5)',
+                          backdropFilter: isNotch ? 'none' : 'blur(28px) saturate(140%)',
+                          color: activeSurface.text,
+                          borderRadius: isNotch ? 0 : cornerRadius,
+                          fontFamily: activeFont.family,
+                          position: 'relative',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {previewAmbient && (
+                          <div style={styles.previewAmbientBg} aria-hidden>
+                            <motion.div
+                              animate={{
+                                transform: [
+                                  'translate(-15%, -10%) scale(1.1) rotate(0deg)',
+                                  'translate(20%, 10%) scale(1.25) rotate(120deg)',
+                                  'translate(-5%, 20%) scale(1) rotate(240deg)',
+                                  'translate(-15%, -10%) scale(1.1) rotate(360deg)',
+                                ],
+                              }}
+                              transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
+                              style={{
+                                ...styles.previewAmbientBlob,
+                                backgroundImage: `url(${previewCover})`,
+                              } as MotionStyle}
+                            />
+                            <motion.div
+                              animate={{
+                                transform: [
+                                  'translate(20%, 15%) scale(1.2) rotate(0deg)',
+                                  'translate(-15%, -5%) scale(1) rotate(-140deg)',
+                                  'translate(10%, -15%) scale(1.15) rotate(-260deg)',
+                                  'translate(20%, 15%) scale(1.2) rotate(-360deg)',
+                                ],
+                              }}
+                              transition={{ duration: 11, repeat: Infinity, ease: 'easeInOut' }}
+                              style={{
+                                ...styles.previewAmbientBlob,
+                                opacity: 0.72,
+                                backgroundImage: `url(${previewCover})`,
+                              } as MotionStyle}
+                            />
+                            <div style={styles.previewAmbientScrim} />
+                          </div>
+                        )}
+
+                        {/* Exact Island panel-tabbar */}
+                        <div style={{ ...styles.previewTabBar, position: 'relative', zIndex: 1 }}>
+                          <div style={styles.previewTabSpacer} />
+                          <div style={styles.previewTabCenter}>
+                            {[Music, Globe, Bell, Folder, Clipboard, LayoutGrid, SlidersHorizontal, Headphones].map((Ico, idx) => (
+                              <span
+                                key={idx}
+                                style={{
+                                  ...styles.previewTabBtn,
+                                  color: idx === 0 ? activeSurface.text : activeSurface.subText,
+                                }}
+                              >
+                                <Ico size={13} strokeWidth={2} />
+                                {idx === 0 && (
+                                  <span style={{ ...styles.previewTabActiveDot, background: effectiveAccent }} />
+                                )}
+                              </span>
+                            ))}
+                            <span style={styles.previewTabSep} />
+                            <span style={{ ...styles.previewTabBtn, color: activeSurface.subText }}>
+                              <SettingsIcon size={13} strokeWidth={2} />
+                            </span>
+                          </div>
+                          <div style={styles.previewTabRight}>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewAmbient((v) => !v)}
+                              title="Toggle album-art ambient background"
+                              style={{
+                                ...styles.previewPaletteBtn,
+                                ...(previewAmbient ? {
+                                  background: `color-mix(in srgb, ${effectiveAccent} 22%, transparent)`,
+                                  borderColor: `color-mix(in srgb, ${effectiveAccent} 55%, transparent)`,
+                                  color: effectiveAccent,
+                                } : {}),
+                              }}
+                            >
+                              <Palette size={12} strokeWidth={2} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Exact Island music-tab */}
+                        <div style={{ ...styles.previewMusicTab, position: 'relative', zIndex: 1 }}>
+                          <div style={styles.previewOpenRow}>
+                            <div style={styles.previewArtWrap}>
+                              <img src={previewCover} alt="Album cover" style={styles.previewArtImg} />
+                              <span style={{ ...styles.previewArtBadge, background: effectiveAccent }}>
+                                <Music size={11} color="#09090d" strokeWidth={2.4} />
+                              </span>
+                            </div>
+
+                            <div style={styles.previewTrackInfo}>
+                              <div style={{ fontSize: 15, fontWeight: 700, color: activeSurface.text }}>
+                                Blinding Lights
+                              </div>
+                              <div style={{ fontSize: 12, color: activeSurface.subText }}>
+                                The Weeknd
+                              </div>
+                            </div>
+
+                            <div style={styles.previewMediaBtns}>
+                              <SkipBack size={15} fill={activeSurface.text} color={activeSurface.text} />
+                              <Pause size={20} fill={activeSurface.text} color={activeSurface.text} />
+                              <SkipForward size={15} fill={activeSurface.text} color={activeSurface.text} />
+                            </div>
+                          </div>
+
+                          {/* Full-width progress bar + timestamps */}
+                          <div style={styles.previewWaveBlock}>
+                            <div style={styles.previewWaveBar}>
+                              {progressStyle === 'wavy' && (
+                                <svg width="100%" height="14" viewBox="0 0 440 14" preserveAspectRatio="none">
+                                  <path
+                                    d="M0 7 Q7 2 14 7 T28 7 T42 7 T56 7 T70 7 T84 7 T98 7 T112 7 T126 7 T140 7 T154 7 T168 7 T182 7 T196 7 T210 7 T224 7 T238 7 T252 7 T266 7 T280 7 T294 7 T308 7 T322 7 T336 7 T350 7 T364 7"
+                                    fill="none"
+                                    stroke={effectiveAccent}
+                                    strokeWidth="2.2"
+                                    strokeLinecap="round"
+                                  />
+                                  <line
+                                    x1="364"
+                                    y1="7"
+                                    x2="440"
+                                    y2="7"
+                                    stroke={surface === 'white' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.22)'}
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                  />
+                                  <rect x="362" y="1.5" width="3" height="11" rx="1.5" fill={activeSurface.text} />
+                                </svg>
+                              )}
+
+                              {progressStyle === 'line' && (
+                                <div style={{ ...styles.pLineTrack, background: surface === 'white' ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.18)' }}>
+                                  <div style={{ ...styles.pLineFill, width: '82%', background: effectiveAccent }}>
+                                    <span style={{ ...styles.pLineThumb, background: activeSurface.text }} />
+                                  </div>
+                                </div>
+                              )}
+
+                              {progressStyle === 'comet' && (
+                                <div style={{ ...styles.pLineTrack, background: surface === 'white' ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.18)', overflow: 'visible' }}>
+                                  <div
+                                    style={{
+                                      ...styles.pLineFill,
+                                      width: '82%',
+                                      background: `linear-gradient(90deg, color-mix(in srgb, ${effectiveAccent} 12%, transparent), ${effectiveAccent} 78%, #ffffff 100%)`,
+                                      boxShadow: `0 0 3px color-mix(in srgb, ${effectiveAccent} 28%, transparent)`,
+                                    }}
+                                  />
+                                  {[
+                                    { dy: -2.5, dx: -14, delay: 0, dur: 1.3 },
+                                    { dy: 1.5, dx: -16, delay: 0.25, dur: 1.2 },
+                                    { dy: 2.5, dx: -10, delay: 0.45, dur: 1.15 },
+                                    { dy: -1.8, dx: -11, delay: 0.65, dur: 1.25 },
+                                    { dy: -0.5, dx: -18, delay: 0.85, dur: 1.45 },
+                                  ].map((sp, i) => (
+                                    <motion.span
+                                      key={i}
+                                      animate={{
+                                        x: [0, sp.dx],
+                                        y: [0, sp.dy],
+                                        opacity: [0, 0.95, 0],
+                                        scale: [0.4, 1, 0.2],
+                                      }}
+                                      transition={{
+                                        duration: sp.dur,
+                                        delay: sp.delay,
+                                        repeat: Infinity,
+                                        ease: 'easeOut',
+                                      }}
+                                      style={{
+                                        ...styles.pCometSparkle,
+                                        left: '81.5%',
+                                        background: i === 1 ? effectiveAccent : '#ffffff',
+                                        boxShadow: `0 0 3px ${effectiveAccent}`,
+                                      } as MotionStyle}
+                                    />
+                                  ))}
+                                  <motion.span
+                                    animate={{ scale: [1, 1.08, 1], opacity: [0.92, 1, 0.92] }}
+                                    transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+                                    style={{
+                                      ...styles.pCometHead,
+                                      left: '82%',
+                                      background: '#fff',
+                                      boxShadow: `0 0 4px 1px color-mix(in srgb, ${effectiveAccent} 65%, transparent)`,
+                                    } as MotionStyle}
+                                  />
+                                </div>
+                              )}
+
+                              {progressStyle === 'segmented' && (
+                                <div style={styles.pSegRow}>
+                                  {Array.from({ length: 48 }).map((_, i) => (
+                                    <span
+                                      key={i}
+                                      style={{
+                                        ...styles.pSegItem,
+                                        background: i < 39
+                                          ? effectiveAccent
+                                          : (surface === 'white' ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.18)'),
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                              )}
+
+                              {progressStyle === 'eq' && (
+                                <div style={styles.pEqRow}>
+                                  {[3, 6, 11, 15, 4, 8, 6, 9, 3, 11, 12, 5, 9, 11, 14, 7, 11, 8, 12, 16, 10, 6, 13, 8, 11, 6, 15, 10, 14, 11, 4, 8, 13, 16, 7, 13, 10, 14, 5, 8, 12, 7, 4, 10, 14, 9, 6, 13, 15, 8, 5, 11, 13, 7, 12, 15, 9, 6, 10, 14, 8, 5, 11, 7, 13, 9, 5, 8].map((bh, i) => (
+                                    <span
+                                      key={i}
+                                      style={{
+                                        ...styles.pEqTick,
+                                        height: bh,
+                                        background: i < 55
+                                          ? effectiveAccent
+                                          : (surface === 'white' ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.2)'),
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <div style={styles.previewTimeRow}>
+                              <span style={{ fontSize: 10.5, color: activeSurface.subText }}>3:39</span>
+                              {(showLyrics || showVolumeControl) && (
+                                <div style={styles.previewBottomMid}>
+                                  {showLyrics && (
+                                    <span style={styles.previewLyricBtn} title="Lyrics">
+                                      <MicVocal size={13} strokeWidth={2} color={activeSurface.subText} />
+                                    </span>
+                                  )}
+                                  {showVolumeControl && (
+                                    <div style={styles.previewVolWrap}>
+                                      <Volume2 size={12} color={activeSurface.subText} />
+                                      <div style={styles.previewVolTrack}>
+                                        <div
+                                          style={{
+                                            ...styles.previewVolFill,
+                                            width: `${previewVol}%`,
+                                            background: effectiveAccent,
+                                          }}
+                                        />
+                                        <input
+                                          type="range"
+                                          min={0}
+                                          max={100}
+                                          value={previewVol}
+                                          onChange={(e) => setPreviewVol(Number(e.target.value))}
+                                          style={styles.progressRangeInput}
+                                          aria-label="Preview volume"
+                                        />
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                              <span style={{ fontSize: 10.5, color: activeSurface.subText }}>-0:23</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Subtle 1px silhouette outline for Notch mode */}
+                    {isNotch && (
+                      <svg
+                        width={w}
+                        height={h}
+                        viewBox={`0 0 ${w} ${h}`}
+                        style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 5 }}
+                      >
+                        <path
+                          d={notchPath}
+                          fill="none"
+                          stroke={surface === 'white' ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.16)'}
+                          strokeWidth="1.2"
+                        />
+                      </svg>
+                    )}
+                  </div>
+                </div>
+                <div style={styles.previewBar}>
+                  <span style={styles.previewCaption}>Live preview</span>
+                  <div style={styles.segment}>
+                    {(['resting', 'open'] as const).map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setPreviewState(s)}
+                        style={{
+                          ...styles.segmentBtn,
+                          ...(previewState === s ? styles.segmentBtnActive : {}),
+                        }}
+                      >
+                        {s === 'resting' ? 'Resting' : 'Open'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
 
           {/* Page body */}
           <section key={tab} style={styles.page}>
@@ -466,38 +880,50 @@ export const Settings: React.FC = () => {
             ) : tab === 'appearance' ? (
               <div style={styles.card}>
                 {/* Accent color */}
-                <div style={styles.row}>
-                  <div style={styles.rowText}>
-                    <div style={styles.rowLabel}>Accent color</div>
-                    <div style={styles.rowDesc}>Highlight color for active controls and media progress</div>
+                <div style={{ ...styles.row, flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                    <div style={styles.rowText}>
+                      <div style={styles.rowLabel}>Accent color</div>
+                      <div style={styles.rowDesc}>
+                        {autoAccent
+                          ? 'Automatically matches the current album art'
+                          : 'Highlight color for active controls and media progress'}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                      <span style={{ fontSize: 12, color: activeSurface.subText }}>Auto</span>
+                      <Toggle checked={autoAccent} onChange={setAutoAccent} label="Auto accent color" />
+                    </div>
                   </div>
-                  <div style={styles.swatchRow}>
-                    {ACCENT_PRESETS.map((c) => {
-                      const active = accentColor.toLowerCase() === c.hex.toLowerCase()
-                      return (
-                        <button
-                          key={c.hex}
-                          type="button"
-                          title={c.name}
-                          onClick={() => setAccentColor(c.hex)}
-                          style={{
-                            ...styles.swatchBtn,
-                            background: c.hex,
-                            boxShadow: active ? `0 0 0 2px #0b0b10, 0 0 0 3.5px ${c.hex}` : 'none',
-                          }}
+                  {!autoAccent && (
+                    <div style={{ ...styles.swatchRow, justifyContent: 'flex-end' }}>
+                      {ACCENT_PRESETS.map((c) => {
+                        const active = accentColor.toLowerCase() === c.hex.toLowerCase()
+                        return (
+                          <button
+                            key={c.hex}
+                            type="button"
+                            title={c.name}
+                            onClick={() => setAccentColor(c.hex)}
+                            style={{
+                              ...styles.swatchBtn,
+                              background: c.hex,
+                              boxShadow: active ? `0 0 0 2px #0b0b10, 0 0 0 3.5px ${c.hex}` : 'none',
+                            }}
+                          />
+                        )
+                      })}
+                      <label style={styles.customColorWrap} title="Custom color">
+                        <input
+                          type="color"
+                          value={accentColor}
+                          onChange={(e) => setAccentColor(e.target.value)}
+                          style={styles.customColorInput}
                         />
-                      )
-                    })}
-                    <label style={styles.customColorWrap} title="Custom color">
-                      <input
-                        type="color"
-                        value={accentColor}
-                        onChange={(e) => setAccentColor(e.target.value)}
-                        style={styles.customColorInput}
-                      />
-                      <Plus size={13} strokeWidth={2.4} color="#fff" />
-                    </label>
-                  </div>
+                        <Plus size={13} strokeWidth={2.4} color="#fff" />
+                      </label>
+                    </div>
+                  )}
                 </div>
 
                 {/* Font style */}
@@ -539,7 +965,7 @@ export const Settings: React.FC = () => {
                         style={{
                           ...styles.progressFill,
                           width: `${(cornerRadius / 28) * 100}%`,
-                          background: accentColor,
+                          background: effectiveAccent,
                         }}
                       />
                       <input
@@ -583,12 +1009,388 @@ export const Settings: React.FC = () => {
                   </div>
                 </div>
               </div>
+            ) : tab === 'notch' ? (
+              <div style={styles.card}>
+                <div style={styles.row}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Look</div>
+                    <div style={styles.rowDesc}>
+                      Choose whether the bar sits flush at the top edge (Notch) or floats below it (Island)
+                    </div>
+                  </div>
+                  <div style={styles.segment}>
+                    {(['notch', 'island'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setNotchMode(m)}
+                        style={{
+                          ...styles.segmentBtn,
+                          ...(notchMode === m ? styles.segmentBtnActive : {}),
+                        }}
+                      >
+                        {m === 'notch' ? 'Notch' : 'Island'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div style={styles.row}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Show title in resting</div>
+                    <div style={styles.rowDesc}>
+                      Display the track title and artist inside the collapsed resting pill
+                    </div>
+                  </div>
+                  <Toggle
+                    checked={showRestingTitle}
+                    onChange={setShowRestingTitle}
+                    label="Show title in resting"
+                  />
+                </div>
+                <div style={styles.row}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Show title card art</div>
+                    <div style={styles.rowDesc}>
+                      Show the blurred album-art ambient background animation behind the notch
+                    </div>
+                  </div>
+                  <Toggle
+                    checked={previewAmbient}
+                    onChange={setPreviewAmbient}
+                    label="Show title card art"
+                  />
+                </div>
+                <div style={styles.row}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Show volume control</div>
+                    <div style={styles.rowDesc}>
+                      Show a volume slider between the elapsed and remaining time in the expanded notch
+                    </div>
+                  </div>
+                  <Toggle
+                    checked={showVolumeControl}
+                    onChange={setShowVolumeControl}
+                    label="Show volume control"
+                  />
+                </div>
+                <div style={styles.row}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Show lyrics</div>
+                    <div style={styles.rowDesc}>
+                      Show the lyrics button next to the volume control in the expanded music notch
+                    </div>
+                  </div>
+                  <Toggle
+                    checked={showLyrics}
+                    onChange={setShowLyrics}
+                    label="Show lyrics"
+                  />
+                </div>
+                <div style={styles.row}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Start at Music on open</div>
+                    <div style={styles.rowDesc}>
+                      Always open the notch on the Music tab instead of the last opened tab
+                    </div>
+                  </div>
+                  <Toggle
+                    checked={openAtMusic}
+                    onChange={setOpenAtMusic}
+                    label="Start at Music on open"
+                  />
+                </div>
+                <div style={styles.rowLast}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Music progress style</div>
+                    <div style={styles.rowDesc}>
+                      Choose the progress bar style for the expanded music player
+                    </div>
+                  </div>
+                  <div style={styles.chipGrid}>
+                    {PROGRESS_STYLES.map((p) => {
+                      const active = progressStyle === p.id
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setProgressStyle(p.id)}
+                          style={{
+                            ...styles.chipBtn,
+                            ...(active ? styles.chipBtnActive : {}),
+                          }}
+                        >
+                          {p.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              </div>
+            ) : tab === 'taskbar' ? (
+              <div style={styles.card}>
+                <div style={styles.row}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Look</div>
+                    <div style={styles.rowDesc}>
+                      Choose whether the taskbar floats, sits docked with curved ears, or blends into a gradual bottom blur
+                    </div>
+                  </div>
+                  <div style={styles.segment}>
+                    {(['floating', 'docked', 'blurred'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setTaskbarMode(m)}
+                        style={{
+                          ...styles.segmentBtn,
+                          ...(taskbarMode === m ? styles.segmentBtnActive : {}),
+                        }}
+                      >
+                        {m === 'floating' ? 'Floating' : m === 'docked' ? 'Docked' : 'Blurred'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {(taskbarMode === 'floating' || taskbarMode === 'docked') && (
+                  <div style={styles.row}>
+                    <div style={styles.rowText}>
+                      <div style={styles.rowLabel}>Show docked effect</div>
+                      <div style={styles.rowDesc}>
+                        Magnify taskbar icons smoothly with a floating label on hover
+                      </div>
+                    </div>
+                    <Toggle
+                      checked={showDockedEffect}
+                      onChange={setShowDockedEffect}
+                      label="Show docked effect"
+                    />
+                  </div>
+                )}
+                <div style={styles.rowLast}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Auto-hide</div>
+                    <div style={styles.rowDesc}>
+                      Automatically hide the taskbar when not in use and reveal it when your cursor moves to the bottom edge
+                    </div>
+                  </div>
+                  <Toggle
+                    checked={taskbarAutoHide}
+                    onChange={setTaskbarAutoHide}
+                    label="Auto-hide taskbar"
+                  />
+                </div>
+              </div>
             ) : (
               <div style={styles.placeholder}>Settings for “{activeLabel}” will go here.</div>
             )}
           </section>
         </main>
       </div>
+    </div>
+  )
+}
+
+const DockedWaveBackdrop: React.FC<{
+  mouseX: MotionValue<number>
+  enabled: boolean
+  height: number
+  ear: number
+  radius: number
+  fill: string
+  stroke: string
+}> = ({ mouseX, enabled, height, ear, radius, fill, stroke }) => {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const pathRef = useRef<SVGPathElement>(null)
+  const [boxW, setBoxW] = useState(440)
+
+  const ampTarget = useMotionValue(0)
+  const cxTarget = useMotionValue(220)
+  const ampSpring = useSpring(ampTarget, { mass: 0.12, stiffness: 210, damping: 18 })
+  const cxSpring = useSpring(cxTarget, { mass: 0.1, stiffness: 260, damping: 22 })
+
+  const bulgeMax = 12
+  const svgH = height + bulgeMax
+
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      const w = Math.round(el.getBoundingClientRect().width)
+      if (w > 0) setBoxW(w)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const draw = () => {
+      const path = pathRef.current
+      const el = wrapRef.current
+      if (!path || !el) return
+      const w = boxW
+      const y0 = bulgeMax
+      const H = svgH
+      const r = Math.min(radius, height / 2 - 2)
+      const amp = enabled ? ampSpring.get() : 0
+      const cx = cxSpring.get()
+      const sigma = 46
+      const xStart = ear + r
+      const xEnd = w - ear - r
+      const waveAt = (x: number) =>
+        amp > 0.004
+          ? y0 - amp * 9.5 * Math.exp(-((x - cx) * (x - cx)) / (2 * sigma * sigma))
+          : y0
+      const yLeft = waveAt(xStart)
+      const yRight = waveAt(xEnd)
+
+      const parts: string[] = [
+        `M 0,${H}`,
+        `Q ${ear},${H} ${ear},${H - ear}`,
+        `L ${ear},${(yLeft + r).toFixed(2)}`,
+        `Q ${ear},${yLeft.toFixed(2)} ${xStart},${yLeft.toFixed(2)}`,
+      ]
+
+      if (amp > 0.004 && xEnd > xStart) {
+        const step = 2
+        for (let x = xStart + step; x < xEnd; x += step) {
+          parts.push(`L ${x.toFixed(1)},${waveAt(x).toFixed(2)}`)
+        }
+      }
+      parts.push(`L ${xEnd},${yRight.toFixed(2)}`)
+
+      parts.push(
+        `Q ${w - ear},${yRight.toFixed(2)} ${w - ear},${(yRight + r).toFixed(2)}`,
+        `L ${w - ear},${H - ear}`,
+        `Q ${w - ear},${H} ${w},${H}`,
+        'Z'
+      )
+      path.setAttribute('d', parts.join(' '))
+    }
+
+    draw()
+    const unsubMouse = mouseX.on('change', (val) => {
+      const el = wrapRef.current
+      if (!el || !enabled || !Number.isFinite(val)) {
+        ampTarget.set(0)
+        return
+      }
+      const rect = el.getBoundingClientRect()
+      const localX = val - rect.left
+      if (localX < ear || localX > rect.width - ear) {
+        ampTarget.set(0)
+        return
+      }
+      cxTarget.set(localX)
+      ampTarget.set(1)
+    })
+    const unsubAmp = ampSpring.on('change', draw)
+    const unsubCx = cxSpring.on('change', draw)
+    return () => {
+      unsubMouse()
+      unsubAmp()
+      unsubCx()
+    }
+  }, [boxW, ear, enabled, height, radius, svgH, mouseX, ampSpring, cxSpring, ampTarget, cxTarget])
+
+  return (
+    <div
+      ref={wrapRef}
+      style={{
+        position: 'absolute',
+        left: -ear,
+        right: -ear,
+        bottom: 0,
+        height: svgH,
+        pointerEvents: 'none',
+      }}
+    >
+      <svg width={boxW} height={svgH} viewBox={`0 0 ${boxW} ${svgH}`} style={{ display: 'block' }}>
+        <path ref={pathRef} fill={fill} stroke={stroke} strokeWidth="1" />
+      </svg>
+    </div>
+  )
+}
+
+const DockIcon: React.FC<{
+  mouseX: MotionValue<number>
+  enabled: boolean
+  title: string
+  bg?: string
+  isLight: boolean
+  children: React.ReactNode
+}> = ({ mouseX, enabled, title, bg, isLight, children }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  const distance = useTransform(mouseX, (val) => {
+    const bounds = ref.current?.getBoundingClientRect() ?? { x: 0, width: 0 }
+    return val - bounds.x - bounds.width / 2
+  })
+  const sizeTransform = useTransform(distance, [-90, 0, 90], [30, 44, 30])
+  const scaleTransform = useTransform(distance, [-90, 0, 90], [1, 1.35, 1])
+  const size = useSpring(sizeTransform, { mass: 0.1, stiffness: 180, damping: 14 })
+  const scale = useSpring(scaleTransform, { mass: 0.1, stiffness: 180, damping: 14 })
+  const [hovered, setHovered] = useState(false)
+
+  if (!enabled) {
+    return (
+      <div style={styles.tbIconWrap} title={title}>
+        <div style={{ ...styles.tbIconBtn, background: bg }}>{children}</div>
+      </div>
+    )
+  }
+
+  return (
+    <div style={{ ...styles.tbIconWrap, height: 30, justifyContent: 'flex-end' }}>
+      <motion.div
+        ref={ref}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        style={{
+          ...styles.tbIconBtn,
+          width: size,
+          height: size,
+          background: bg,
+          flexShrink: 0,
+          position: 'relative',
+          transformOrigin: 'bottom center',
+        } as MotionStyle}
+      >
+        <AnimatePresence>
+          {hovered && (
+            <motion.div
+              initial={{ opacity: 0, y: 6, x: '-50%' }}
+              animate={{ opacity: 1, y: 0, x: '-50%' }}
+              exit={{ opacity: 0, y: 2, x: '-50%' }}
+              style={{
+                position: 'absolute',
+                top: -28,
+                left: '50%',
+                padding: '2px 8px',
+                borderRadius: 6,
+                fontSize: 11,
+                fontWeight: 500,
+                whiteSpace: 'nowrap',
+                pointerEvents: 'none',
+                background: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(24,24,30,0.95)',
+                border: isLight ? '1px solid rgba(0,0,0,0.12)' : '1px solid rgba(255,255,255,0.14)',
+                color: isLight ? '#111115' : '#ffffff',
+                boxShadow: '0 4px 12px rgba(0,0,0,0.28)',
+              } as MotionStyle}
+            >
+              {title}
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <motion.div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            scale,
+          } as MotionStyle}
+        >
+          {children}
+        </motion.div>
+      </motion.div>
     </div>
   )
 }
@@ -606,7 +1408,7 @@ const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void; label
     onClick={() => onChange(!checked)}
     style={{
       ...styles.toggle,
-      background: checked ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.14)',
+      background: checked ? 'var(--ln-toggle-on, rgba(255,255,255,0.42))' : 'var(--ln-toggle-off, rgba(255,255,255,0.14))',
     }}
   >
     <span
@@ -652,22 +1454,22 @@ const styles: Record<string, React.CSSProperties> = {
     width: 24,
     height: 24,
     borderRadius: 7,
-    border: '1px solid rgba(255,255,255,0.22)',
+    border: '1px solid var(--ln-border-md, rgba(255,255,255,0.22))',
     display: 'grid',
     placeItems: 'start center',
     paddingTop: 4,
     boxSizing: 'border-box',
   },
-  logoPill: { width: 10, height: 4, borderRadius: 999, background: '#fff' },
+  logoPill: { width: 10, height: 4, borderRadius: 999, background: 'var(--ln-text, #fff)' },
   brandName: { fontSize: 16, fontWeight: 700, letterSpacing: 0.2 },
-  version: { fontSize: 12, color: 'rgba(255,255,255,0.4)' },
+  version: { fontSize: 12, color: 'var(--ln-sub, rgba(255,255,255,0.4))' },
   closeBtn: {
     width: 34,
     height: 34,
     borderRadius: 8,
     border: 'none',
     background: 'transparent',
-    color: 'rgba(255,255,255,0.7)',
+    color: 'var(--ln-sub, rgba(255,255,255,0.7))',
     display: 'grid',
     placeItems: 'center',
     cursor: 'pointer',
@@ -680,7 +1482,7 @@ const styles: Record<string, React.CSSProperties> = {
     width: 256,
     flexShrink: 0,
     padding: '6px 12px 14px',
-    borderRight: HAIRLINE,
+    borderRight: '1px solid var(--ln-hair, rgba(255,255,255,0.08))',
     display: 'flex',
     flexDirection: 'column',
     gap: 12,
@@ -693,8 +1495,8 @@ const styles: Record<string, React.CSSProperties> = {
     height: 40,
     padding: '0 14px',
     borderRadius: 999,
-    border: '1px solid rgba(255,255,255,0.14)',
-    color: 'rgba(255,255,255,0.5)',
+    border: '1px solid var(--ln-border-md, rgba(255,255,255,0.14))',
+    color: 'var(--ln-sub, rgba(255,255,255,0.5))',
   },
   searchInput: {
     flex: 1,
@@ -702,7 +1504,7 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'transparent',
     border: 'none',
     outline: 'none',
-    color: '#fff',
+    color: 'var(--ln-text, #fff)',
     fontSize: 14.5,
     fontFamily: 'inherit',
   },
@@ -763,10 +1565,10 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '0 10px',
     display: 'flex',
     alignItems: 'center',
-    gap: 9,
+    justifyContent: 'space-between',
+    gap: 12,
     backdropFilter: 'blur(28px) saturate(140%)',
     boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
-    transition: 'all 0.22s ease',
   },
   previewArtMiniImg: {
     width: 24,
@@ -800,13 +1602,12 @@ const styles: Record<string, React.CSSProperties> = {
   previewNotchOpen: {
     width: 490,
     height: 214,
-    padding: '8px 14px 12px',
+    padding: '8px 14px 8px',
     display: 'flex',
     flexDirection: 'column',
     gap: 8,
     backdropFilter: 'blur(28px) saturate(140%)',
     boxShadow: '0 14px 36px rgba(0,0,0,0.5)',
-    transition: 'all 0.22s ease',
   },
   previewTabBar: {
     display: 'flex',
@@ -883,7 +1684,7 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     justifyContent: 'center',
     gap: 10,
-    padding: '2px 4px 0',
+    padding: '6px 4px 0',
   },
   previewOpenRow: {
     display: 'flex',
@@ -926,7 +1727,7 @@ const styles: Record<string, React.CSSProperties> = {
   previewWaveBlock: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 2,
+    gap: 6,
   },
   previewWaveBar: {
     width: '100%',
@@ -934,10 +1735,114 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
   },
+  pLineTrack: {
+    width: '100%',
+    height: 3,
+    borderRadius: 99,
+    position: 'relative',
+  },
+  pLineFill: {
+    height: '100%',
+    borderRadius: 99,
+    position: 'relative',
+  },
+  pLineThumb: {
+    position: 'absolute',
+    right: -4,
+    top: '50%',
+    transform: 'translateY(-50%)',
+    width: 9,
+    height: 9,
+    borderRadius: '50%',
+    boxShadow: '0 0 6px rgba(0,0,0,0.4)',
+  },
+  pCometHead: {
+    position: 'absolute',
+    top: '50%',
+    width: 5.5,
+    height: 5.5,
+    marginTop: -2.75,
+    marginLeft: -2.75,
+    borderRadius: '50%',
+    pointerEvents: 'none',
+  },
+  pCometSparkle: {
+    position: 'absolute',
+    top: '50%',
+    width: 2,
+    height: 2,
+    marginTop: -1,
+    marginLeft: -1,
+    borderRadius: '50%',
+    pointerEvents: 'none',
+  },
+  pSegRow: {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 2.5,
+  },
+  pSegItem: {
+    flex: 1,
+    height: 2,
+    borderRadius: 0,
+  },
+  pEqRow: {
+    width: '100%',
+    height: 16,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 2.5,
+  },
+  pEqTick: {
+    width: 2.5,
+    flexShrink: 0,
+    borderRadius: 99,
+  },
   previewTimeRow: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
+    marginTop: 4,
+  },
+  previewBottomMid: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  previewLyricBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  previewVolWrap: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    maxWidth: 160,
+  },
+  previewVolTrack: {
+    position: 'relative',
+    flex: 1,
+    height: 4,
+    borderRadius: 99,
+    background: 'rgba(255,255,255,0.16)',
+    overflow: 'hidden',
+  },
+  previewVolFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: 99,
+    pointerEvents: 'none',
   },
   previewBar: {
     display: 'flex',
@@ -945,31 +1850,113 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: 'space-between',
     padding: '10px 14px',
   },
-  previewCaption: { fontSize: 13.5, color: 'rgba(255,255,255,0.55)' },
+  tbPill: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '8px 14px',
+    backdropFilter: 'blur(28px) saturate(140%)',
+    WebkitBackdropFilter: 'blur(28px) saturate(140%)',
+    borderRadius: 22,
+    height: 52,
+    boxShadow: '0 10px 30px rgba(0,0,0,0.4)',
+    maxWidth: '100%',
+  },
+  tbIconWrap: {
+    position: 'relative',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: 3,
+    flexShrink: 0,
+  },
+  tbIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tbDivider: {
+    width: 1,
+    height: 26,
+    margin: '0 3px',
+    flexShrink: 0,
+  },
+  tbTrayStatus: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 7,
+    padding: '0 7px',
+    height: 34,
+    flexShrink: 0,
+  },
+  tbBatWrap: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 3,
+  },
+  tbBatPct: {
+    fontSize: 10.5,
+    fontWeight: 600,
+  },
+  tbTrayDt: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    padding: '0 6px',
+    height: 34,
+    flexShrink: 0,
+  },
+  tbDtStack: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    lineHeight: 1.15,
+  },
+  tbTime: {
+    fontSize: 11,
+    fontWeight: 600,
+  },
+  tbDate: {
+    fontSize: 10,
+    fontWeight: 500,
+  },
+  previewControls: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+  },
+  previewCaption: { fontSize: 13.5, color: 'var(--ln-sub, rgba(255,255,255,0.55))' },
   segment: {
     display: 'flex',
     padding: 3,
     gap: 2,
     borderRadius: 999,
-    border: '1px solid rgba(255,255,255,0.14)',
+    border: '1px solid var(--ln-border-md, rgba(255,255,255,0.14))',
   },
   segmentBtn: {
     padding: '5px 14px',
     borderRadius: 999,
     border: 'none',
     background: 'transparent',
-    color: 'rgba(255,255,255,0.65)',
+    color: 'var(--ln-sub, rgba(255,255,255,0.65))',
     fontSize: 13.5,
     fontFamily: 'inherit',
     cursor: 'pointer',
   },
-  segmentBtnActive: { background: '#fff', color: '#000', fontWeight: 600 },
+  segmentBtnActive: {
+    background: 'var(--ln-seg-active-bg, #fff)',
+    color: 'var(--ln-seg-active-fg, #000)',
+    fontWeight: 600,
+  },
 
   page: { display: 'flex', flexDirection: 'column', gap: 12, width: '100%' },
-  pageTitle: { margin: 0, fontSize: 20, fontWeight: 700 },
+  pageTitle: { margin: 0, fontSize: 20, fontWeight: 700, color: 'var(--ln-text, #fff)' },
   card: {
-    background: 'rgba(255,255,255,0.035)',
-    border: HAIRLINE,
+    background: 'var(--ln-card, rgba(255,255,255,0.035))',
+    border: '1px solid var(--ln-hair, rgba(255,255,255,0.08))',
     borderRadius: 14,
     padding: '0 16px',
   },
@@ -979,7 +1966,7 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: 'space-between',
     gap: 18,
     padding: '14px 0',
-    borderBottom: HAIRLINE,
+    borderBottom: '1px solid var(--ln-hair, rgba(255,255,255,0.08))',
   },
   rowLast: {
     display: 'flex',
@@ -1026,16 +2013,16 @@ const styles: Record<string, React.CSSProperties> = {
   chipBtn: {
     padding: '5px 10px',
     borderRadius: 8,
-    border: '1px solid rgba(255,255,255,0.12)',
-    background: 'rgba(255,255,255,0.04)',
-    color: 'rgba(255,255,255,0.72)',
+    border: '1px solid var(--ln-border-md, rgba(255,255,255,0.12))',
+    background: 'var(--ln-chip, rgba(255,255,255,0.04))',
+    color: 'var(--ln-sub, rgba(255,255,255,0.72))',
     fontSize: 12,
     cursor: 'pointer',
   },
   chipBtnActive: {
-    background: 'rgba(255,255,255,0.16)',
-    borderColor: 'rgba(255,255,255,0.4)',
-    color: '#fff',
+    background: 'var(--ln-chip-active, rgba(255,255,255,0.16))',
+    borderColor: 'var(--ln-chip-border-active, rgba(255,255,255,0.4))',
+    color: 'var(--ln-text, #fff)',
     fontWeight: 600,
   },
   progressSliderWrap: {
@@ -1049,7 +2036,7 @@ const styles: Record<string, React.CSSProperties> = {
     width: 150,
     height: 8,
     borderRadius: 999,
-    background: 'rgba(255,255,255,0.12)',
+    background: 'var(--ln-border-md, rgba(255,255,255,0.12))',
     overflow: 'hidden',
   },
   progressFill: {
@@ -1073,7 +2060,7 @@ const styles: Record<string, React.CSSProperties> = {
     textAlign: 'right',
     fontSize: 12,
     fontWeight: 600,
-    color: 'rgba(255,255,255,0.75)',
+    color: 'var(--ln-sub, rgba(255,255,255,0.75))',
   },
   surfaceGrid: {
     display: 'flex',
@@ -1088,29 +2075,29 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 6,
     padding: '5px 10px',
     borderRadius: 8,
-    border: '1px solid rgba(255,255,255,0.12)',
-    background: 'rgba(255,255,255,0.04)',
-    color: 'rgba(255,255,255,0.75)',
+    border: '1px solid var(--ln-border-md, rgba(255,255,255,0.12))',
+    background: 'var(--ln-chip, rgba(255,255,255,0.04))',
+    color: 'var(--ln-sub, rgba(255,255,255,0.75))',
     fontSize: 12,
     fontFamily: 'inherit',
     cursor: 'pointer',
   },
   surfaceBtnActive: {
-    background: 'rgba(255,255,255,0.16)',
-    borderColor: 'rgba(255,255,255,0.45)',
-    color: '#fff',
+    background: 'var(--ln-chip-active, rgba(255,255,255,0.16))',
+    borderColor: 'var(--ln-chip-border-active, rgba(255,255,255,0.45))',
+    color: 'var(--ln-text, #fff)',
     fontWeight: 600,
   },
   surfaceDot: {
     width: 12,
     height: 12,
     borderRadius: '50%',
-    border: '1px solid rgba(255,255,255,0.28)',
+    border: '1px solid var(--ln-border-md, rgba(255,255,255,0.28))',
     flexShrink: 0,
   },
   rowText: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 },
-  rowLabel: { fontSize: 14, fontWeight: 600, color: '#fff' },
-  rowDesc: { fontSize: 12.5, lineHeight: 1.45, color: 'rgba(255,255,255,0.52)' },
+  rowLabel: { fontSize: 14, fontWeight: 600, color: 'var(--ln-text, #fff)' },
+  rowDesc: { fontSize: 12.5, lineHeight: 1.45, color: 'var(--ln-sub, rgba(255,255,255,0.52))' },
   toggle: {
     width: 42,
     height: 24,

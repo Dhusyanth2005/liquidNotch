@@ -260,7 +260,7 @@ export class WindowManager {
         cx <= notchX + this._islandW + 12
 
       const overNotch = this._islandVisible && inHitbox
-      const shouldBeVisible = this._onDesktop || atTopEdge || overNotch
+      const shouldBeVisible = this._onDesktop || atTopEdge || overNotch || this._islandH > 50
 
       if (shouldBeVisible) {
         outsideSince = 0
@@ -474,6 +474,15 @@ export class WindowManager {
     // so animations never stutter from OS window resizing.
     this._islandW = width
     this._islandH = height
+    if (height > 50) {
+      const win = this.windows.island
+      if (win && !win.isDestroyed()) {
+        this._islandVisible = true
+        win.setAlwaysOnTop(true, 'screen-saver')
+        win.moveTop()
+        win.setOpacity(1)
+      }
+    }
   }
 
   async openFocusWindow(mins: number, secLeft: number): Promise<void> {
