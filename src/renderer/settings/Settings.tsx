@@ -35,7 +35,6 @@ import {
   Plus,
   Headphones,
   Volume2,
-  MicVocal,
   Wifi,
   Battery,
   Terminal,
@@ -44,6 +43,7 @@ import {
 } from 'lucide-react'
 import previewCover from './preview-cover.jpg'
 import GradualBlur from '../shared/GradualBlur'
+import { useGlassSurface, GlassSurfaceSvg } from '../shared/GlassSurface'
 import { useAppConfig } from '../shared/useConfig'
 import {
   ACCENT_PRESETS,
@@ -119,8 +119,6 @@ export const Settings: React.FC = () => {
   }
   const showVolumeControl = config.notch.showVolumeControl
   const setShowVolumeControl = (showVolumeControl: boolean) => patchConfig({ notch: { showVolumeControl } })
-  const showLyrics = config.notch.showLyrics
-  const setShowLyrics = (showLyrics: boolean) => patchConfig({ notch: { showLyrics } })
   const openAtMusic = config.notch.openAtMusic
   const setOpenAtMusic = (openAtMusic: boolean) => patchConfig({ notch: { openAtMusic } })
   const progressStyle = config.notch.progressStyle
@@ -143,6 +141,12 @@ export const Settings: React.FC = () => {
   const activeFont = FONT_OPTIONS.find((f) => f.id === fontId) ?? FONT_OPTIONS[0]
   const activeSurface = SURFACE_OPTIONS.find((s) => s.id === surface) ?? SURFACE_OPTIONS[0]
   const isLight = surface === 'white'
+  const isGlass = surface === 'glass'
+  const liquidGlass = useGlassSurface({ enabled: isGlass, borderRadius: 14 })
+  const taskbarPreviewGlass = useGlassSurface({
+    enabled: isGlass && tab === 'taskbar',
+    borderRadius: 22,
+  })
 
   const visibleTabs = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -153,19 +157,27 @@ export const Settings: React.FC = () => {
 
   return (
     <div
+      ref={liquidGlass.ref}
       style={{
         ...styles.root,
-        background: activeSurface.bg,
-        border: activeSurface.border,
+        position: 'relative',
+        background: isGlass ? liquidGlass.backgroundColor : activeSurface.bg,
+        border: isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border,
         color: activeSurface.text,
         fontFamily: activeFont.family,
+        ...(isGlass ? {
+          backdropFilter: liquidGlass.backdropFilter,
+          WebkitBackdropFilter: liquidGlass.backdropFilter,
+          clipPath: 'inset(0 round 14px)',
+          boxShadow: liquidGlass.boxShadow,
+        } : {}),
         ...({
           '--ln-text': activeSurface.text,
           '--ln-sub': activeSurface.subText,
           '--ln-hair': isLight ? 'rgba(0,0,0,0.09)' : 'rgba(255,255,255,0.08)',
           '--ln-border-md': isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)',
-          '--ln-card': isLight ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.035)',
-          '--ln-chip': isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.04)',
+          '--ln-card': isLight ? 'rgba(0,0,0,0.035)' : isGlass ? 'rgba(0,0,0,0.24)' : 'rgba(255,255,255,0.035)',
+          '--ln-chip': isLight ? 'rgba(0,0,0,0.05)' : isGlass ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.04)',
           '--ln-chip-active': isLight ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.16)',
           '--ln-chip-border-active': isLight ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.42)',
           '--ln-seg-active-bg': isLight ? '#111115' : '#ffffff',
@@ -175,6 +187,7 @@ export const Settings: React.FC = () => {
         } as React.CSSProperties),
       }}
     >
+      <GlassSurfaceSvg data={liquidGlass.svgData} />
       {/* Title bar (drag region) */}
       <header style={styles.titlebar}>
         <div style={styles.brand}>
@@ -299,6 +312,7 @@ export const Settings: React.FC = () => {
                   )}
                   {/* Exact LiquidNotch Taskbar pill / docked notch / blurred edge */}
                   <div
+                    ref={!isDocked && !isBlurred ? taskbarPreviewGlass.ref : undefined}
                     onMouseMove={(e) => {
                       if ((taskbarMode === 'floating' || taskbarMode === 'docked') && showDockedEffect) {
                         dockMouseX.set(e.clientX)
@@ -310,17 +324,19 @@ export const Settings: React.FC = () => {
                       position: 'relative',
                       zIndex: 1,
                       width: '100%',
-                      background: isDocked || isBlurred ? 'transparent' : activeSurface.bg,
-                      border: isDocked || isBlurred ? 'none' : `1px solid ${activeSurface.border}`,
+                      background: isDocked || isBlurred ? 'transparent' : (isGlass ? taskbarPreviewGlass.backgroundColor : activeSurface.bg),
+                      border: isDocked || isBlurred ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : `1px solid ${activeSurface.border}`),
                       borderRadius: isDocked || isBlurred ? 0 : 22,
-                      backdropFilter: isDocked || isBlurred ? 'none' : 'blur(28px) saturate(140%)',
-                      WebkitBackdropFilter: isDocked || isBlurred ? 'none' : 'blur(28px) saturate(140%)',
+                      backdropFilter: isDocked || isBlurred ? 'none' : (isGlass ? taskbarPreviewGlass.backdropFilter : 'blur(28px) saturate(140%)'),
+                      WebkitBackdropFilter: isDocked || isBlurred ? 'none' : (isGlass ? taskbarPreviewGlass.backdropFilter : 'blur(28px) saturate(140%)'),
+                      clipPath: !isDocked && !isBlurred && isGlass ? 'inset(0 round 22px)' : undefined,
                       padding: isDocked ? `8px ${tbEar + 14}px` : '8px 14px',
-                      boxShadow: isDocked || isBlurred ? 'none' : '0 10px 30px rgba(0,0,0,0.4)',
+                      boxShadow: isDocked || isBlurred ? 'none' : (isGlass ? 'inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 30px rgba(0,0,0,0.3)' : '0 10px 30px rgba(0,0,0,0.4)'),
                       fontFamily: activeFont.family,
                       color: activeSurface.text,
                     }}
                   >
+                    {!isDocked && !isBlurred && <GlassSurfaceSvg data={taskbarPreviewGlass.svgData} />}
                     {/* App Launcher (2x2 grid icon) */}
                     <DockIcon
                       mouseX={dockMouseX}
@@ -421,8 +437,8 @@ export const Settings: React.FC = () => {
             const w = previewState === 'resting' ? restW : (isNotch ? 510 : 490)
             const h = previewState === 'resting' ? 36 : 214
             const r = Math.min(cornerRadius, h / 2 - 1)
-            const notchPath = `M 0,0 Q ${ear},0 ${ear},${ear} L ${ear},${h - r} Q ${ear},${h} ${ear + r},${h} L ${w - ear - r},${h} Q ${w - ear},${h} ${w - ear},${h - r} L ${w - ear},${ear} Q ${w - ear},0 ${w},0`
-            const clipPathCss = isNotch ? `path('${notchPath} Z')` : undefined
+            const notchPath = `M 0,0 Q ${ear},0 ${ear},${ear} L ${ear},${h - r} Q ${ear},${h} ${ear + r},${h} L ${w - ear - r},${h} Q ${w - ear},${h} ${w - ear},${h - r} L ${w - ear},${ear} Q ${w - ear},0 ${w},0 Z`
+            const clipPathCss = isNotch ? `path('${notchPath}')` : undefined
 
             return (
               <div style={styles.preview}>
@@ -437,7 +453,6 @@ export const Settings: React.FC = () => {
                       position: 'relative',
                       width: w,
                       height: h,
-                      clipPath: clipPathCss,
                     }}
                   >
                     {previewState === 'resting' ? (
@@ -447,10 +462,12 @@ export const Settings: React.FC = () => {
                           width: '100%',
                           height: '100%',
                           padding: isNotch ? `0 ${ear + 10}px` : '0 10px',
-                          background: activeSurface.bg,
-                          border: isNotch ? 'none' : activeSurface.border,
-                          boxShadow: isNotch ? 'none' : '0 10px 30px rgba(0,0,0,0.45)',
-                          backdropFilter: isNotch ? 'none' : 'blur(28px) saturate(140%)',
+                          background: isGlass ? 'rgba(0, 0, 0, 0.36)' : activeSurface.bg,
+                          border: isNotch ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border),
+                          boxShadow: isNotch ? 'none' : (isGlass ? 'inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 30px rgba(0,0,0,0.3)' : '0 10px 30px rgba(0,0,0,0.45)'),
+                          backdropFilter: 'none',
+                          WebkitBackdropFilter: 'none',
+                          clipPath: clipPathCss,
                           color: activeSurface.text,
                           borderRadius: isNotch ? 0 : cornerRadius,
                           fontFamily: activeFont.family,
@@ -483,10 +500,12 @@ export const Settings: React.FC = () => {
                           width: '100%',
                           height: '100%',
                           padding: isNotch ? `8px ${ear + 14}px 12px` : '8px 14px 12px',
-                          background: activeSurface.bg,
-                          border: isNotch ? 'none' : activeSurface.border,
-                          boxShadow: isNotch ? 'none' : '0 14px 36px rgba(0,0,0,0.5)',
-                          backdropFilter: isNotch ? 'none' : 'blur(28px) saturate(140%)',
+                          background: isGlass && !previewAmbient ? 'rgba(0, 0, 0, 0.36)' : activeSurface.bg,
+                          border: isNotch ? 'none' : (isGlass && !previewAmbient ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border),
+                          boxShadow: isNotch ? 'none' : (isGlass && !previewAmbient ? 'inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 14px 36px rgba(0,0,0,0.32)' : '0 14px 36px rgba(0,0,0,0.5)'),
+                          backdropFilter: 'none',
+                          WebkitBackdropFilter: 'none',
+                          clipPath: clipPathCss,
                           color: activeSurface.text,
                           borderRadius: isNotch ? 0 : cornerRadius,
                           fontFamily: activeFont.family,
@@ -684,50 +703,67 @@ export const Settings: React.FC = () => {
                                 </div>
                               )}
 
-                              {progressStyle === 'segmented' && (
-                                <div style={styles.pSegRow}>
-                                  {Array.from({ length: 48 }).map((_, i) => (
-                                    <span
-                                      key={i}
-                                      style={{
-                                        ...styles.pSegItem,
-                                        background: i < 39
-                                          ? effectiveAccent
-                                          : (surface === 'white' ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.18)'),
-                                      }}
-                                    />
-                                  ))}
-                                </div>
-                              )}
+                              {progressStyle === 'segmented' && (() => {
+                                const segCount = 70
+                                const thumbIdx = Math.round(segCount * 0.82)
+                                return (
+                                  <div style={styles.pSegRow}>
+                                    {Array.from({ length: segCount }).map((_, i) => (
+                                      <span
+                                        key={i}
+                                        style={
+                                          i === thumbIdx
+                                            ? {
+                                                width: 3,
+                                                height: 8,
+                                                borderRadius: 99,
+                                                flexShrink: 0,
+                                                background: surface === 'white' ? '#111115' : '#ffffff',
+                                              }
+                                            : {
+                                                ...styles.pSegItem,
+                                                background: i < thumbIdx
+                                                  ? effectiveAccent
+                                                  : (surface === 'white' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.24)'),
+                                              }
+                                        }
+                                      />
+                                    ))}
+                                  </div>
+                                )
+                              })()}
 
-                              {progressStyle === 'eq' && (
-                                <div style={styles.pEqRow}>
-                                  {[3, 6, 11, 15, 4, 8, 6, 9, 3, 11, 12, 5, 9, 11, 14, 7, 11, 8, 12, 16, 10, 6, 13, 8, 11, 6, 15, 10, 14, 11, 4, 8, 13, 16, 7, 13, 10, 14, 5, 8, 12, 7, 4, 10, 14, 9, 6, 13, 15, 8, 5, 11, 13, 7, 12, 15, 9, 6, 10, 14, 8, 5, 11, 7, 13, 9, 5, 8].map((bh, i) => (
-                                    <span
-                                      key={i}
-                                      style={{
-                                        ...styles.pEqTick,
-                                        height: bh,
-                                        background: i < 55
-                                          ? effectiveAccent
-                                          : (surface === 'white' ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.2)'),
-                                      }}
-                                    />
-                                  ))}
-                                </div>
-                              )}
+                              {progressStyle === 'eq' && (() => {
+                                const eqBars = [
+                                  1.5, 1.5, 1.5, 2, 2.5, 3.5, 5, 7.5, 6, 9, 10.5, 6.5, 10, 12, 8, 6, 9, 11, 7.5, 10.5, 13, 9, 6.5, 10,
+                                  8, 11, 7.5, 9, 6, 4, 2.5, 2, 1.5, 2, 3.5, 6, 8, 6.5, 10, 12, 9, 11, 13, 10, 7.5, 10.5, 12,
+                                  8, 6, 9, 11, 13, 9.5, 6.5, 9, 10.5, 7.5, 10, 12, 8, 6, 7.5, 10, 6.5, 5, 7.5, 9, 6, 4, 3,
+                                  2, 1.5, 1.5, 1.5, 1.5,
+                                ]
+                                const playedCount = Math.round(eqBars.length * 0.82)
+                                return (
+                                  <div style={styles.pEqRow}>
+                                    {eqBars.map((bh, i) => (
+                                      <span
+                                        key={i}
+                                        style={{
+                                          ...styles.pEqTick,
+                                          height: bh,
+                                          background: i < playedCount
+                                            ? effectiveAccent
+                                            : (surface === 'white' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.24)'),
+                                        }}
+                                      />
+                                    ))}
+                                  </div>
+                                )
+                              })()}
                             </div>
                             <div style={styles.previewTimeRow}>
                               <span style={{ fontSize: 10.5, color: activeSurface.subText }}>3:39</span>
-                              {(showLyrics || showVolumeControl) && (
+                              {showVolumeControl && (
                                 <div style={styles.previewBottomMid}>
-                                  {showLyrics && (
-                                    <span style={styles.previewLyricBtn} title="Lyrics">
-                                      <MicVocal size={13} strokeWidth={2} color={activeSurface.subText} />
-                                    </span>
-                                  )}
-                                  {showVolumeControl && (
-                                    <div style={styles.previewVolWrap}>
+                                  <div style={styles.previewVolWrap}>
                                       <Volume2 size={12} color={activeSurface.subText} />
                                       <div style={styles.previewVolTrack}>
                                         <div
@@ -748,7 +784,6 @@ export const Settings: React.FC = () => {
                                         />
                                       </div>
                                     </div>
-                                  )}
                                 </div>
                               )}
                               <span style={{ fontSize: 10.5, color: activeSurface.subText }}>-0:23</span>
@@ -1007,19 +1042,6 @@ export const Settings: React.FC = () => {
                     checked={showVolumeControl}
                     onChange={setShowVolumeControl}
                     label="Show volume control"
-                  />
-                </div>
-                <div style={styles.row}>
-                  <div style={styles.rowText}>
-                    <div style={styles.rowLabel}>Show lyrics</div>
-                    <div style={styles.rowDesc}>
-                      Show the lyrics button next to the volume control in the expanded music notch
-                    </div>
-                  </div>
-                  <Toggle
-                    checked={showLyrics}
-                    onChange={setShowLyrics}
-                    label="Show lyrics"
                   />
                 </div>
                 <div style={styles.row}>
@@ -1714,25 +1736,28 @@ const styles: Record<string, React.CSSProperties> = {
   },
   pSegRow: {
     width: '100%',
-    display: 'flex',
-    alignItems: 'center',
-    gap: 2.5,
-  },
-  pSegItem: {
-    flex: 1,
-    height: 2,
-    borderRadius: 0,
-  },
-  pEqRow: {
-    width: '100%',
-    height: 16,
+    height: 12,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 2.5,
+    gap: 2,
+  },
+  pSegItem: {
+    width: 2.5,
+    height: 2.5,
+    flexShrink: 0,
+    borderRadius: 1,
+  },
+  pEqRow: {
+    width: '100%',
+    height: 13,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 2,
   },
   pEqTick: {
-    width: 2.5,
+    width: 1.8,
     flexShrink: 0,
     borderRadius: 99,
   },
@@ -1750,12 +1775,6 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 10,
     flex: 1,
     minWidth: 0,
-  },
-  previewLyricBtn: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
   },
   previewVolWrap: {
     display: 'flex',

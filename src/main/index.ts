@@ -59,6 +59,9 @@ app.whenReady().then(async () => {
   })
 
   const configManager = new ConfigManager()
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!configManager.get('launchAtStartup') })
+  } catch { /* ignore */ }
   windowManager = new WindowManager(configManager)
 
   await windowManager.createAllWindows()

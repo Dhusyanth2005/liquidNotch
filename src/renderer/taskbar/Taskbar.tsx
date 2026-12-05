@@ -1,7 +1,14 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import '@fontsource/inter/400.css'
+import '@fontsource/inter/500.css'
+import '@fontsource/inter/600.css'
+import '@fontsource/inter/700.css'
+import { motion, AnimatePresence, type MotionStyle } from 'framer-motion'
 import { Wifi, WifiOff, Volume2, VolumeX, Battery, BatteryCharging, Bell } from 'lucide-react'
 import { AppIcon } from './AppIcon'
+import { useAppConfig } from '../shared/useConfig'
+import { FONT_OPTIONS, SURFACE_OPTIONS } from '../../shared/configSchema'
+import { useGlassSurface, GlassSurfaceSvg } from '../shared/GlassSurface'
 
 export interface AppInfo {
   pid: number
@@ -20,6 +27,13 @@ interface PinnedMeta {
 }
 
 export const Taskbar: React.FC = () => {
+  const { config } = useAppConfig()
+  const activeFont = FONT_OPTIONS.find(f => f.id === config.appearance.fontId) ?? FONT_OPTIONS[0]
+  const activeSurface = SURFACE_OPTIONS.find(s => s.id === config.appearance.surface) ?? SURFACE_OPTIONS[0]
+  const isLight = config.appearance.surface === 'white'
+  const isGlass = config.appearance.surface === 'glass'
+  const taskbarRadius = Math.max(10, config.appearance.cornerRadius + 4)
+  const liquidGlass = useGlassSurface({ enabled: isGlass, borderRadius: taskbarRadius })
   const [runningApps, setRunningApps] = useState<AppInfo[]>([])
   const [pinnedExes, setPinnedExes] = useState<string[]>([])
   const [pinnedMeta, setPinnedMeta] = useState<Record<string, PinnedMeta>>({})
@@ -179,11 +193,31 @@ export const Taskbar: React.FC = () => {
   return (
     <div className="taskbar-wrapper">
       <motion.div
-        className="taskbar-pill"
+        ref={liquidGlass.ref}
+        className={`taskbar-pill${isLight ? ' theme-light' : ''}`}
         initial={{ opacity: 0, y: 20, scale: 0.97 }}
         animate={visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 20, scale: 0.97 }}
         transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
+        style={{
+          background: isGlass ? liquidGlass.backgroundColor : activeSurface.bg,
+          border: isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border,
+          color: activeSurface.text,
+          borderRadius: taskbarRadius,
+          fontFamily: activeFont.family,
+          ...(isGlass ? {
+            backdropFilter: liquidGlass.backdropFilter,
+            WebkitBackdropFilter: liquidGlass.backdropFilter,
+            clipPath: `inset(0 round ${taskbarRadius}px)`,
+            boxShadow: liquidGlass.boxShadow,
+          } : {}),
+          ...({
+            '--glass-bg': isGlass ? 'rgb(0 0 0 / 0.26)' : activeSurface.bg,
+            '--glass-border': isLight ? 'rgba(0,0,0,0.12)' : isGlass ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.1)',
+            '--indicator': isLight ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.9)',
+          } as React.CSSProperties),
+        } as MotionStyle}
       >
+        <GlassSurfaceSvg data={liquidGlass.svgData} />
         {/* App Launcher (2x2 grid icon) */}
         <motion.button
           className="app-icon-btn"
@@ -243,7 +277,7 @@ export const Taskbar: React.FC = () => {
               draggable={false}
             />
           ) : (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={isLight ? 'rgba(17,17,21,0.75)' : 'rgba(255,255,255,0.75)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="3 6 5 6 21 6" />
               <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
               <path d="M10 11v6" />

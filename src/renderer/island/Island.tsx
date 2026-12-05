@@ -1,5 +1,12 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react'
+import '@fontsource/inter/400.css'
+import '@fontsource/inter/500.css'
+import '@fontsource/inter/600.css'
+import '@fontsource/inter/700.css'
 import { motion, AnimatePresence } from 'framer-motion'
+import { useAppConfig } from '../shared/useConfig'
+import { FONT_OPTIONS, SURFACE_OPTIONS } from '../../shared/configSchema'
+import { useGlassSurface, GlassSurfaceSvg } from '../shared/GlassSurface'
 import {
   Music, Globe, Bell, BellOff, Folder, Clipboard, LayoutGrid,
   SlidersHorizontal, Headphones, Settings, Palette,
@@ -25,12 +32,10 @@ type Tab =
 const PILL_W = 220; const PILL_H = 36
 const EXP_W  = 500; const EXP_H  = 220
 
-const ACCENTS = ['#d8b4fe', '#f472b6', '#60a5fa', '#34d399']
-
 export const Island: React.FC = () => {
+  const { config } = useAppConfig()
   const [expanded,   setExpanded]   = useState(false)
   const [tab,        setTab]        = useState<Tab>('music')
-  const [accentIdx]                 = useState(0)
   const [ambientBg,  setAmbientBg]  = useState(() => localStorage.getItem('ln_ambient_bg') === '1')
   const [media,      setMedia]      = useState<MediaInfo | null>(null)
   const [artColor,   setArtColor]   = useState('#d8b4fe')
@@ -57,7 +62,6 @@ export const Island: React.FC = () => {
   const [selectedSpeakerId, setSelectedSpeakerId] = useState('')
   const [selectedMicId,     setSelectedMicId]     = useState('')
   const [openAudioMenu,     setOpenAudioMenu]     = useState<'speaker' | 'mic' | null>(null)
-  const [audioMenuRect,     setAudioMenuRect]     = useState<{ left: number; top: number; width: number } | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const camStreamRef = useRef<MediaStream | null>(null)
   const micTestCleanupRef = useRef<(() => void) | null>(null)
@@ -175,6 +179,23 @@ export const Island: React.FC = () => {
     const matched = Object.keys(LINK_BRAND_RGB).find(k => h.endsWith(`.${k}`))
     return matched ? LINK_BRAND_RGB[matched] : undefined
   }
+  const getNotifBadgeColor = (app: string, title: string, activeAccent: string): string => {
+    const hay = `${app} ${title}`.toLowerCase()
+    if (hay.includes('whatsapp')) return '#25d366'
+    if (hay.includes('reminder') || hay.includes('alarm') || hay.includes('calendar') || hay.includes('timer')) {
+      return activeAccent
+    }
+    if (hay.includes('discord') || hay.includes('teams') || hay.includes('slack')) return '#5865f2'
+    if (hay.includes('telegram') || hay.includes('mail') || hay.includes('outlook') || hay.includes('edge') || hay.includes('chrome') || hay.includes('zoom')) return '#2563eb'
+    if (hay.includes('youtube') || hay.includes('gmail') || hay.includes('netflix')) return '#ef4444'
+    if (hay.includes('spotify')) return '#1db954'
+    if (hay.includes('instagram')) return '#ec4899'
+    if (hay.includes('steam') || hay.includes('github') || hay.includes('code') || hay.includes('terminal')) return '#6366f1'
+    const palette = ['#9333ea', '#2563eb', '#ec4899', '#06b6d4', '#f59e0b', '#10b981']
+    let hash = 0
+    for (let i = 0; i < hay.length; i++) hash = (hash * 31 + hay.charCodeAt(i)) | 0
+    return palette[Math.abs(hash) % palette.length]
+  }
 
   const [quickLinks, setQuickLinks] = useState<{ name: string; url: string }[]>(() => {
     try {
@@ -202,8 +223,18 @@ export const Island: React.FC = () => {
   const [copiedFile, setCopiedFile] = useState<string | null>(null)
   const [filePreviews, setFilePreviews] = useState<Record<string, string>>({})
 
-  const api         = (window as any).electronAPI
-  const accent      = media?.albumArt ? artColor : ACCENTS[accentIdx]
+  const api           = (window as any).electronAPI
+  const activeFont    = FONT_OPTIONS.find(f => f.id === config.appearance.fontId) ?? FONT_OPTIONS[0]
+  const ambientActive = Boolean(ambientBg && media?.albumArt && (!expanded || tab === 'music'))
+  const activeSurface = ambientActive
+    ? SURFACE_OPTIONS[0]
+    : (SURFACE_OPTIONS.find(s => s.id === config.appearance.surface) ?? SURFACE_OPTIONS[0])
+  const isLight       = !ambientActive && config.appearance.surface === 'white'
+  const isGlass       = !ambientActive && config.appearance.surface === 'glass'
+  const currentRadius = expanded ? Math.max(14, config.appearance.cornerRadius + 6) : activeReminder ? 24 : 999
+  const liquidGlass   = useGlassSurface({ enabled: isGlass, borderRadius: currentRadius })
+  const autoExtracted = media?.albumArt ? artColor : (isLight ? '#111115' : '#ffffff')
+  const accent        = config.appearance.autoAccent ? autoExtracted : config.appearance.accentColor
   const expandedRef        = useRef(false)
   const leaveTimer         = useRef<ReturnType<typeof setTimeout> | null>(null)
   const controlCooldownRef = useRef(0)
@@ -261,10 +292,10 @@ export const Island: React.FC = () => {
   // ── Resize BrowserWindow ───────────────────────────────────────────────
   useEffect(() => {
     const w = expanded ? EXP_W : activeReminder ? 480 : PILL_W
-    const expH = tab === 'dashboard' && showReminderForm ? EXP_H + 50 : openAudioMenu === 'mic' ? EXP_H + 105 : EXP_H
+    const expH = tab === 'dashboard' && showReminderForm ? EXP_H + 50 : EXP_H
     const h = expanded ? expH : activeReminder ? 74 : PILL_H
     api?.resizeIsland?.(w, h)
-  }, [expanded, activeReminder, openAudioMenu, tab, showReminderForm, api])
+  }, [expanded, activeReminder, tab, showReminderForm, api])
 
   // ── Load controls data ─────────────────────────────────────────────────
   const loadControls = useCallback(async () => {
@@ -601,18 +632,9 @@ export const Island: React.FC = () => {
     return () => md.removeEventListener('devicechange', onChange)
   }, [refreshAudioDevices])
 
-  const toggleAudioMenu = useCallback((kind: 'speaker' | 'mic', e: React.MouseEvent<HTMLButtonElement>) => {
-    if (openAudioMenu === kind) {
-      setOpenAudioMenu(null)
-      return
-    }
-    const row = e.currentTarget.closest('.audio-row') as HTMLElement | null
-    if (row) {
-      const r = row.getBoundingClientRect()
-      setAudioMenuRect({ left: r.left, top: r.bottom + 4, width: r.width })
-    }
-    setOpenAudioMenu(kind)
-  }, [openAudioMenu])
+  const toggleAudioMenu = useCallback((kind: 'speaker' | 'mic', _e: React.MouseEvent<HTMLButtonElement>) => {
+    setOpenAudioMenu(prev => prev === kind ? null : kind)
+  }, [])
 
   const handleSelectSpeaker = useCallback((id: string) => {
     setSelectedSpeakerId(id)
@@ -740,7 +762,8 @@ export const Island: React.FC = () => {
   return (
     <div className="island-root">
       <motion.div
-        className={expanded ? 'island-panel' : 'island-pill'}
+        ref={liquidGlass.ref}
+        className={`${expanded ? 'island-panel' : 'island-pill'}${isLight ? ' theme-light' : ''}${isGlass ? ' theme-glass' : ''}`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onDragOver={e => {
@@ -765,14 +788,28 @@ export const Island: React.FC = () => {
         animate={{
           width:        expanded ? EXP_W : activeReminder ? 480 : PILL_W,
           height:       expanded ? (tab === 'dashboard' && showReminderForm ? EXP_H + 50 : EXP_H) : activeReminder ? 74 : PILL_H,
-          borderRadius: expanded ? 28    : activeReminder ? 24  : 999,
+          borderRadius: currentRadius,
         }}
         transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
-        style={{ originX: '50%', originY: 0 }}
+        style={{
+          originX: '50%',
+          originY: 0,
+          background: isGlass ? liquidGlass.backgroundColor : activeSurface.bg,
+          border: isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border,
+          color: activeSurface.text,
+          fontFamily: activeFont.family,
+          ...(isGlass ? {
+            backdropFilter: liquidGlass.backdropFilter,
+            WebkitBackdropFilter: liquidGlass.backdropFilter,
+            clipPath: `inset(0 round ${currentRadius}px)`,
+            boxShadow: liquidGlass.boxShadow,
+          } : {}),
+        }}
       >
+        <GlassSurfaceSvg data={liquidGlass.svgData} />
         {/* ── Dynamic Album-Art Ambient Background (small notch + music tab only) ── */}
         <AnimatePresence>
-          {ambientBg && media?.albumArt && (!expanded || tab === 'music') && (
+          {ambientActive && media?.albumArt && (
             <motion.div
               key={`amb-${media.title}`}
               className="ambient-bg"
@@ -1400,69 +1437,113 @@ export const Island: React.FC = () => {
                         <span className="mic-hint">Click to {micMuted ? 'unmute' : 'mute'}</span>
                       </div>
 
-                      <div className="calls-right">
-                        <div className="calls-header">
-                          <span className="calls-title">Ready for calls</span>
-                          <span className="calls-sub">Test your mic and speaker before you join.</span>
-                        </div>
+                      <div className={`calls-right${openAudioMenu ? ' picking' : ''}`}>
+                        {openAudioMenu ? (
+                          <div className="audio-inline-picker">
+                            <div className="audio-inline-head">
+                              <span className="audio-inline-title">
+                                {openAudioMenu === 'speaker' ? 'Play sound on' : 'Use microphone'}
+                              </span>
+                              <button
+                                type="button"
+                                className="audio-inline-done"
+                                style={{ color: accent }}
+                                onClick={() => setOpenAudioMenu(null)}
+                              >
+                                Done
+                              </button>
+                            </div>
+                            <div className="audio-inline-list">
+                              {(openAudioMenu === 'speaker'
+                                ? (speakers.length ? speakers : [{ id: '', name: 'Default Speaker', isDefault: true, peak: 0, isPlaying: false }])
+                                : (mics.length ? mics : [{ id: '', name: 'Default Microphone', isDefault: true, peak: 0, isPlaying: false }])
+                              ).map((d, idx) => {
+                                const active = d.id === (openAudioMenu === 'speaker' ? selectedSpeakerId : selectedMicId)
+                                return (
+                                  <button
+                                    key={d.id || idx}
+                                    type="button"
+                                    className={`audio-inline-item${active ? ' active' : ''}`}
+                                    onClick={() => openAudioMenu === 'speaker' ? handleSelectSpeaker(d.id) : handleSelectMic(d.id)}
+                                  >
+                                    <span className="audio-inline-check" style={active ? { color: accent } : undefined}>
+                                      {active && <Check size={13} strokeWidth={2.5} />}
+                                    </span>
+                                    <span className="audio-inline-lbl">{d.name}</span>
+                                    {openAudioMenu === 'speaker' && d.isPlaying && (
+                                      <span className="audio-menu-playing">Playing</span>
+                                    )}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="calls-header">
+                              <span className="calls-title">Ready for calls</span>
+                              <span className="calls-sub">Test your mic and speaker before you join.</span>
+                            </div>
 
-                        <div className="audio-picker">
-                          {(() => {
-                            const activeSpk = speakers.find(d => d.id === selectedSpeakerId) || speakers[0]
-                            const spkLive = speakerTest || !!media?.isPlaying || !!activeSpk?.isPlaying
-                            return (
-                              <div className={`audio-row${spkLive ? ' testing' : ''}`}>
-                                {spkLive && <div className={`speaker-level-fill${speakerTest ? '' : ' beating'}`} />}
+                            <div className="audio-picker">
+                              {(() => {
+                                const activeSpk = speakers.find(d => d.id === selectedSpeakerId) || speakers[0]
+                                const spkLive = speakerTest || !!media?.isPlaying || !!activeSpk?.isPlaying
+                                return (
+                                  <div className={`audio-row${spkLive ? ' testing' : ''}`}>
+                                    {spkLive && <div className={`speaker-level-fill${speakerTest ? '' : ' beating'}`} />}
+                                    <button
+                                      type="button"
+                                      className="audio-select-btn"
+                                      onClick={(e) => toggleAudioMenu('speaker', e)}
+                                    >
+                                      <Headphones size={15} strokeWidth={1.8} className="audio-ico" />
+                                      <span className="audio-name">
+                                        {activeSpk?.name || 'Default Speaker'}
+                                      </span>
+                                      {spkLive && (
+                                        <span className="beat-bars" aria-hidden="true">
+                                          <i /><i /><i /><i />
+                                        </span>
+                                      )}
+                                      <ChevronDown size={13} strokeWidth={2} className="audio-chev" />
+                                    </button>
+                                    <button className="audio-test-btn" onClick={testSpeaker}>
+                                      {speakerTest ? 'Playing' : 'Test'}
+                                    </button>
+                                  </div>
+                                )
+                              })()}
+                            </div>
+
+                            <div className="audio-picker">
+                              <div className={`audio-row${micTest ? ' testing' : ''}`}>
+                                {micTest && <div className="mic-level-fill" style={{ width: `${micLevel}%` }} />}
                                 <button
                                   type="button"
                                   className="audio-select-btn"
-                                  onClick={(e) => toggleAudioMenu('speaker', e)}
+                                  onClick={(e) => toggleAudioMenu('mic', e)}
                                 >
-                                  <Headphones size={15} strokeWidth={1.8} className="audio-ico" />
+                                  <Mic size={15} strokeWidth={1.8} className="audio-ico" />
                                   <span className="audio-name">
-                                    {activeSpk?.name || 'Default Speaker'}
+                                    {mics.find(d => d.id === selectedMicId)?.name || mics[0]?.name || 'Default Microphone'}
                                   </span>
-                                  {spkLive && (
-                                    <span className="beat-bars" aria-hidden="true">
-                                      <i /><i /><i /><i />
-                                    </span>
-                                  )}
-                                  <ChevronDown size={13} strokeWidth={2} className={`audio-chev${openAudioMenu === 'speaker' ? ' open' : ''}`} />
+                                  <ChevronDown size={13} strokeWidth={2} className="audio-chev" />
                                 </button>
-                                <button className="audio-test-btn" onClick={testSpeaker}>
-                                  {speakerTest ? 'Playing' : 'Test'}
+                                <button className="audio-test-btn" onClick={testMic}>
+                                  {micTest ? 'Stop' : 'Test'}
                                 </button>
                               </div>
-                            )
-                          })()}
-                        </div>
+                            </div>
 
-                        <div className="audio-picker">
-                          <div className={`audio-row${micTest ? ' testing' : ''}`}>
-                            {micTest && <div className="mic-level-fill" style={{ width: `${micLevel}%` }} />}
-                            <button
-                              type="button"
-                              className="audio-select-btn"
-                              onClick={(e) => toggleAudioMenu('mic', e)}
-                            >
-                              <Mic size={15} strokeWidth={1.8} className="audio-ico" />
-                              <span className="audio-name">
-                                {mics.find(d => d.id === selectedMicId)?.name || mics[0]?.name || 'Default Microphone'}
-                              </span>
-                              <ChevronDown size={13} strokeWidth={2} className={`audio-chev${openAudioMenu === 'mic' ? ' open' : ''}`} />
-                            </button>
-                            <button className="audio-test-btn" onClick={testMic}>
-                              {micTest ? 'Stop' : 'Test'}
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="cam-row">
-                          <button className="cam-check-btn" onClick={toggleCamera}>
-                            <Camera size={15} strokeWidth={1.8} />
-                            <span>Check camera</span>
-                          </button>
-                        </div>
+                            <div className="cam-row">
+                              <button className="cam-check-btn" onClick={toggleCamera}>
+                                <Camera size={15} strokeWidth={1.8} />
+                                <span>Check camera</span>
+                              </button>
+                            </div>
+                          </>
+                        )}
                       </div>
                     </motion.div>
                   )}
@@ -1472,26 +1553,47 @@ export const Island: React.FC = () => {
                     <motion.div key="notifications" className="simple-tab"
                       initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                     >
-                      <div className="simple-header">
-                        <span>Notifications</span>
-                        {notifs.length > 0 && (
-                          <button className="simple-clear" onClick={() => setNotifs([])}><Trash2 size={13} /> Clear</button>
-                        )}
-                      </div>
                       {notifs.length === 0 ? (
                         <div className="simple-empty"><Bell size={20} /><span>No new notifications</span></div>
                       ) : (
-                        <div className="simple-list">
-                          {notifs.map((n, i) => (
-                            <div key={i} className="notif-item">
-                              <div className="notif-top">
-                                <span className="notif-title">{n.title}</span>
-                                <span className="notif-time">{n.app ? `${n.app} · ` : ''}{n.time}</span>
-                              </div>
-                              {n.body && <span className="notif-body">{n.body}</span>}
-                            </div>
-                          ))}
-                        </div>
+                        <>
+                          <div className="simple-list">
+                            {notifs.map((n, i) => {
+                              const badgeBg = getNotifBadgeColor(n.app || '', n.title || '', accent)
+                              const badgeFg = badgeBg.toLowerCase() === '#ffffff' ? '#111115' : '#ffffff'
+                              return (
+                                <div key={i} className="notif-item">
+                                  <div className="notif-badge" style={{ background: badgeBg, color: badgeFg }}>
+                                    <Bell size={17} strokeWidth={2} />
+                                  </div>
+                                  <div className="notif-content">
+                                    <span className="notif-title">{n.title || n.app}</span>
+                                    {(n.body || n.app) && (
+                                      <span className="notif-body">{n.body || n.app}</span>
+                                    )}
+                                  </div>
+                                  <div className="notif-right">
+                                    <span className="notif-time">{n.time}</span>
+                                    <button
+                                      type="button"
+                                      className="notif-dismiss"
+                                      title="Dismiss"
+                                      onClick={() => setNotifs(prev => prev.filter((_, idx) => idx !== i))}
+                                    >
+                                      <X size={12} strokeWidth={2.2} />
+                                    </button>
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                          <div className="notif-footer">
+                            <span>{notifs.length} {notifs.length === 1 ? 'notice' : 'notices'}</span>
+                            <button type="button" className="notif-clear-all" onClick={() => setNotifs([])}>
+                              Clear all
+                            </button>
+                          </div>
+                        </>
                       )}
                     </motion.div>
                   )}
@@ -1708,59 +1810,68 @@ export const Island: React.FC = () => {
                             <button type="submit" className="quick-save-btn">Save link</button>
                           </form>
                         ) : (
-                          <div className="quick-pill-grid">
-                            <button className="quick-pill-add" onClick={() => setAddingLink(true)} title="Add link">
-                              <Plus size={20} strokeWidth={1.8} />
-                              <span>Add link</span>
-                            </button>
+                          <div className="quick-wrap">
+                            <div className="quick-pill-grid">
+                              {quickLinks.map((l, idx) => {
+                                let host = ''
+                                try { host = new URL(l.url).hostname.replace(/^www\./, '') } catch { host = l.url }
+                                const fav = host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : ''
+                                const rgb = host ? getLinkTintRgb(host) : undefined
+                                const cardStyle: React.CSSProperties = rgb
+                                  ? {
+                                      background: isLight
+                                        ? `linear-gradient(125deg, rgba(${rgb}, 0.18) 0%, rgba(0, 0, 0, 0.05) 75%)`
+                                        : `linear-gradient(125deg, rgba(${rgb}, 0.28) 0%, rgba(16, 16, 22, 0.82) 72%)`,
+                                      borderColor: `rgba(${rgb}, ${isLight ? 0.28 : 0.24})`,
+                                    }
+                                  : isLight
+                                    ? {
+                                        background: 'rgba(0, 0, 0, 0.06)',
+                                        borderColor: 'rgba(0, 0, 0, 0.1)',
+                                      }
+                                    : {
+                                        background: 'rgba(16, 16, 22, 0.72)',
+                                        borderColor: 'rgba(255, 255, 255, 0.12)',
+                                      }
+                                return (
+                                  <div key={`${l.name}-${idx}`} className="quick-pill-card"
+                                    style={cardStyle}
+                                    onClick={() => api?.openExternal?.(l.url)}>
+                                    <div
+                                      className="quick-pill-fav"
+                                      style={rgb ? { background: `rgba(${rgb}, 0.2)` } : undefined}
+                                    >
+                                      {fav && !failedFavs[host]
+                                        ? <img
+                                            src={fav}
+                                            alt=""
+                                            className="quick-fav-img"
+                                            onError={() => setFailedFavs(prev => ({ ...prev, [host]: true }))}
+                                          />
+                                        : <Globe size={15} />}
+                                    </div>
+                                    <div className="quick-pill-txt">
+                                      <span className="quick-pill-name">{l.name}</span>
+                                      <span className="quick-pill-host">{host}</span>
+                                    </div>
+                                    <button className="quick-pill-del" title="Remove" onClick={e => {
+                                      e.stopPropagation()
+                                      const next = quickLinks.filter((_, i) => i !== idx)
+                                      setQuickLinks(next)
+                                      localStorage.setItem('ln_quick_links', JSON.stringify(next))
+                                    }}>
+                                      <Trash2 size={11} />
+                                    </button>
+                                  </div>
+                                )
+                              })}
 
-                            {quickLinks.map((l, idx) => {
-                              let host = ''
-                              try { host = new URL(l.url).hostname.replace(/^www\./, '') } catch { host = l.url }
-                              const fav = host ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64` : ''
-                              const rgb = host ? getLinkTintRgb(host) : undefined
-                              const cardStyle: React.CSSProperties = rgb
-                                ? {
-                                    background: `linear-gradient(135deg, rgba(${rgb}, 0.24), rgba(${rgb}, 0.08))`,
-                                    borderColor: `rgba(${rgb}, 0.32)`,
-                                  }
-                                : {
-                                    background: 'linear-gradient(135deg, rgba(255,255,255,0.09), rgba(255,255,255,0.04))',
-                                    borderColor: 'rgba(255,255,255,0.1)',
-                                  }
-                              return (
-                                <div key={`${l.name}-${idx}`} className="quick-pill-card"
-                                  style={cardStyle}
-                                  onClick={() => api?.openExternal?.(l.url)}>
-                                  <div
-                                    className="quick-pill-fav"
-                                    style={rgb ? { background: `rgba(${rgb}, 0.22)` } : undefined}
-                                  >
-                                    {fav && !failedFavs[host]
-                                      ? <img
-                                          src={fav}
-                                          alt=""
-                                          className="quick-fav-img"
-                                          onError={() => setFailedFavs(prev => ({ ...prev, [host]: true }))}
-                                        />
-                                      : <Globe size={15} />}
-                                  </div>
-                                  <div className="quick-pill-txt">
-                                    <span className="quick-pill-name">{l.name}</span>
-                                    <span className="quick-pill-host">{host}</span>
-                                  </div>
-                                  <button className="quick-pill-del" title="Remove" onClick={e => {
-                                    e.stopPropagation()
-                                    const next = quickLinks.filter((_, i) => i !== idx)
-                                    setQuickLinks(next)
-                                    localStorage.setItem('ln_quick_links', JSON.stringify(next))
-                                  }}>
-                                    <Trash2 size={12} />
-                                  </button>
-                                  <span className="quick-pill-dot" />
-                                </div>
-                              )
-                            })}
+                              <button className="quick-pill-add" onClick={() => setAddingLink(true)} title="Add a site">
+                                <Plus size={16} strokeWidth={1.8} />
+                                <span>Add a site</span>
+                              </button>
+                            </div>
+                            <div className="quick-footer">Add a site: any page, signed in, one click away.</div>
                           </div>
                         )
                       )}
@@ -1888,43 +1999,6 @@ export const Island: React.FC = () => {
           )}
         </AnimatePresence>
       </motion.div>
-      {expanded && openAudioMenu && audioMenuRect && (
-        <div
-          className="audio-menu audio-menu-float"
-          style={{ left: audioMenuRect.left, top: audioMenuRect.top, width: audioMenuRect.width }}
-        >
-          {openAudioMenu === 'speaker'
-            ? (speakers.length ? speakers : [{ id: '', name: 'Default Speaker', isDefault: true, peak: 0, isPlaying: false }]).map((d, idx) => {
-                const active = d.id === selectedSpeakerId
-                return (
-                  <button
-                    key={d.id || idx}
-                    type="button"
-                    className={`audio-menu-item${active ? ' active' : ''}`}
-                    onClick={() => handleSelectSpeaker(d.id)}
-                  >
-                    <span className="audio-menu-lbl">{d.name}</span>
-                    {d.isPlaying && <span className="audio-menu-playing">Playing</span>}
-                    {active && <Check size={12} strokeWidth={2.5} />}
-                  </button>
-                )
-              })
-            : (mics.length ? mics : [{ id: '', name: 'Default Microphone', isDefault: true, peak: 0, isPlaying: false }]).map((d, idx) => {
-                const active = d.id === selectedMicId
-                return (
-                  <button
-                    key={d.id || idx}
-                    type="button"
-                    className={`audio-menu-item${active ? ' active' : ''}`}
-                    onClick={() => handleSelectMic(d.id)}
-                  >
-                    <span className="audio-menu-lbl">{d.name}</span>
-                    {active && <Check size={12} strokeWidth={2.5} />}
-                  </button>
-                )
-              })}
-        </div>
-      )}
     </div>
   )
 }
@@ -2236,7 +2310,7 @@ const VertSlider: React.FC<{ icon: React.ReactNode; value: number; onChange: (v:
       onPointerCancel={() => { draggingRef.current = false }}
     >
       <div className="vslider-fill" style={{ height: `${value}%` }} />
-      <span className="vslider-pct" style={{ color: value > 85 ? '#111' : 'rgba(255,255,255,0.75)' }}>
+      <span className="vslider-pct" style={value > 85 ? { color: '#111' } : undefined}>
         {Math.round(value)}%
       </span>
       <div className="vslider-ico" style={{ color: value > 22 ? '#111' : 'rgba(255,255,255,0.75)' }}>

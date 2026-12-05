@@ -284,3 +284,22 @@ html, body, #root {
   font-size: 15px;
   flex-shrink: 0;
 }
+
+/* ── Light ("White" Surface) Theme Overrides ──────────────────────────── */
+.taskbar-pill.theme-light .tray-status-btn,
+.taskbar-pill.theme-light .tray-datetime-btn,
+.taskbar-pill.theme-light .tray-time,
+.taskbar-pill.theme-light .tray-bat-pct,
+.taskbar-pill.theme-light .tray-bell,
+.taskbar-pill.theme-light .taskbar-time {
+  color: rgba(17, 17, 21, 0.9);
+}
+.taskbar-pill.theme-light .tray-date,
+.taskbar-pill.theme-light .tray-icon-warn {
+  color: rgba(17, 17, 21, 0.58);
+}
+.taskbar-pill.theme-light .tray-status-btn:hover,
+.taskbar-pill.theme-light .tray-datetime-btn:hover,
+.taskbar-pill.theme-light .app-icon-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+}

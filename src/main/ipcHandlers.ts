@@ -156,6 +156,9 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   // ─── Config ────────────────────────────────────────────────────────────────
   const broadcastConfig = () => {
     const full = config.getAll()
+    try {
+      app.setLoginItemSettings({ openAtLogin: !!full.launchAtStartup })
+    } catch { /* ignore */ }
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('config:changed', full)
     }
