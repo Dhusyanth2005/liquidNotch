@@ -1,4 +1,4 @@
-import { app, ipcMain, clipboard, shell, dialog, nativeImage, net } from 'electron'
+import { app, BrowserWindow, ipcMain, clipboard, shell, dialog, nativeImage, net } from 'electron'
 import { basename } from 'path'
 import { spawn } from 'child_process'
 import { readFileSync } from 'fs'
@@ -33,6 +33,22 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
         } catch { /* ignore */ }
       }, 450)
     }
+  })
+  ipcMain.handle('media:seek', async (_e, posSec: number) => {
+    const myEpoch = ++mediaEpoch
+    const ok = await native.seekMedia(Number(posSec) || 0)
+    setTimeout(async () => {
+      if (myEpoch !== mediaEpoch) return
+      try {
+        const media = await native.getCurrentMedia()
+        if (myEpoch !== mediaEpoch) return
+        const island = wm.get('island')
+        if (island && !island.isDestroyed()) {
+          island.webContents.send('media:push', media)
+        }
+      } catch { /* ignore */ }
+    }, 350)
+    return ok
   })
 
   // ─── Volume ────────────────────────────────────────────────────────────────
@@ -138,8 +154,22 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   ipcMain.handle('nightlight:set', (_e, enabled: boolean) => native.setNightLight(enabled))
 
   // ─── Config ────────────────────────────────────────────────────────────────
+  const broadcastConfig = () => {
+    const full = config.getAll()
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('config:changed', full)
+    }
+    return full
+  }
   ipcMain.handle('config:get',    (_e, key: string) => config.get(key as any))
-  ipcMain.handle('config:set',    (_e, key: string, value: any) => config.set(key as any, value))
+  ipcMain.handle('config:set',    (_e, key: string, value: any) => {
+    config.set(key as any, value)
+    return broadcastConfig()
+  })
+  ipcMain.handle('config:patch',  (_e, partial: any) => {
+    config.patch(partial || {})
+    return broadcastConfig()
+  })
   ipcMain.handle('config:getAll', () => config.getAll())
 
   // ─── Windows ───────────────────────────────────────────────────────────────

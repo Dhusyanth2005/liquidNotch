@@ -1,0 +1,221 @@
+export type SurfaceId = 'forest' | 'black' | 'glass' | 'white' | 'lavender' | 'acrylic'
+export type ProgressStyleId = 'wavy' | 'line' | 'comet' | 'segmented' | 'eq'
+export type NotchMode = 'notch' | 'island'
+export type TaskbarMode = 'floating' | 'docked' | 'blurred'
+
+export const PROGRESS_STYLES: { id: ProgressStyleId; label: string }[] = [
+  { id: 'wavy', label: 'Wavy' },
+  { id: 'line', label: 'Line' },
+  { id: 'comet', label: 'Comet' },
+  { id: 'segmented', label: 'Segmented' },
+  { id: 'eq', label: 'Waveform' },
+]
+
+export const ACCENT_PRESETS = [
+  { name: 'Sky', hex: '#38bdf8' },
+  { name: 'Purple', hex: '#a855f7' },
+  { name: 'Pink', hex: '#f472b6' },
+  { name: 'Mint', hex: '#34d399' },
+  { name: 'Amber', hex: '#f59e0b' },
+  { name: 'Coral', hex: '#fb7185' },
+  { name: 'Snow', hex: '#f4f4f5' },
+]
+
+export const FONT_OPTIONS = [
+  { id: 'segoe', label: 'Segoe UI', family: "'Segoe UI', system-ui, sans-serif" },
+  { id: 'bahnschrift', label: 'Bahnschrift', family: "'Bahnschrift', sans-serif" },
+  { id: 'calibri', label: 'Calibri', family: "'Calibri', sans-serif" },
+  { id: 'candara', label: 'Candara', family: "'Candara', sans-serif" },
+  { id: 'mono', label: 'Cascadia', family: "'Cascadia Mono', 'Cascadia Code', 'Consolas', monospace" },
+  { id: 'inter', label: 'Inter', family: "'Inter', 'Segoe UI', sans-serif" },
+]
+
+export const SURFACE_OPTIONS: {
+  id: SurfaceId
+  label: string
+  bg: string
+  border: string
+  text: string
+  subText: string
+  swatch: string
+}[] = [
+  {
+    id: 'forest',
+    label: 'Forest',
+    bg: 'rgba(0, 0, 0, 0.78)',
+    border: '1px solid rgba(255,255,255,0.1)',
+    text: '#ffffff',
+    subText: 'rgba(255,255,255,0.52)',
+    swatch: 'linear-gradient(135deg, rgba(255,255,255,0.14), rgba(0,0,0,0.88))',
+  },
+  {
+    id: 'black',
+    label: 'Black',
+    bg: '#08080c',
+    border: '1px solid rgba(255,255,255,0.12)',
+    text: '#ffffff',
+    subText: 'rgba(255,255,255,0.52)',
+    swatch: '#08080c',
+  },
+  {
+    id: 'glass',
+    label: 'Glass',
+    bg: 'rgba(18, 18, 26, 0.56)',
+    border: '1px solid rgba(255,255,255,0.2)',
+    text: '#ffffff',
+    subText: 'rgba(255,255,255,0.6)',
+    swatch: 'linear-gradient(135deg, rgba(255,255,255,0.28), rgba(18,18,26,0.6))',
+  },
+  {
+    id: 'white',
+    label: 'White',
+    bg: 'rgba(244, 244, 248, 0.92)',
+    border: '1px solid rgba(0,0,0,0.12)',
+    text: '#111115',
+    subText: 'rgba(17,17,21,0.58)',
+    swatch: '#f4f4f8',
+  },
+  {
+    id: 'lavender',
+    label: 'Lavender',
+    bg: 'rgba(34, 22, 56, 0.86)',
+    border: '1px solid rgba(192, 132, 252, 0.28)',
+    text: '#faf5ff',
+    subText: 'rgba(233, 213, 255, 0.65)',
+    swatch: 'linear-gradient(135deg, #6b21a8, #2e1065)',
+  },
+  {
+    id: 'acrylic',
+    label: 'Acrylic',
+    bg: 'rgba(28, 30, 38, 0.76)',
+    border: '1px solid rgba(255,255,255,0.16)',
+    text: '#ffffff',
+    subText: 'rgba(255,255,255,0.58)',
+    swatch: 'linear-gradient(135deg, rgba(148,163,184,0.35), rgba(30,41,59,0.85))',
+  },
+]
+
+export interface PinnedAppMeta {
+  name: string
+  appId: string
+  icon: string
+}
+
+export interface TaskbarConfig {
+  position: 'bottom' | 'top' | 'left' | 'right'
+  height: number
+  width: number
+  opacity: number
+  blur: number
+  autohide: boolean
+  iconSize: number
+  mode: TaskbarMode
+  showDockedEffect: boolean
+}
+
+export interface IslandConfig {
+  width: number
+  height: number
+  expandedWidth: number
+  expandedHeight: number
+  showMusicWidget: boolean
+  showNotifications: boolean
+  animationSpeed: 'slow' | 'normal' | 'fast'
+}
+
+export interface AppearanceConfig {
+  autoAccent: boolean
+  accentColor: string
+  fontId: string
+  cornerRadius: number
+  surface: SurfaceId
+}
+
+export interface NotchConfig {
+  mode: NotchMode
+  showRestingTitle: boolean
+  titleCardArt: boolean
+  showVolumeControl: boolean
+  showLyrics: boolean
+  openAtMusic: boolean
+  progressStyle: ProgressStyleId
+}
+
+export interface AppConfig {
+  taskbar: TaskbarConfig
+  island: IslandConfig
+  appearance: AppearanceConfig
+  notch: NotchConfig
+  hideWindowsTaskbar: boolean
+  launchAtStartup: boolean
+  theme: 'dark' | 'light' | 'auto'
+  pinnedApps: string[]
+  pinnedAppMeta: Record<string, PinnedAppMeta>
+}
+
+export type DeepPartial<T> = {
+  [K in keyof T]?: T[K] extends (infer U)[]
+    ? U[]
+    : T[K] extends Record<string, any>
+      ? DeepPartial<T[K]>
+      : T[K]
+}
+
+export const DEFAULT_APP_CONFIG: AppConfig = {
+  taskbar: {
+    position: 'bottom',
+    height: 64,
+    width: 600,
+    opacity: 0.85,
+    blur: 32,
+    autohide: true,
+    iconSize: 36,
+    mode: 'floating',
+    showDockedEffect: true,
+  },
+  island: {
+    width: 200,
+    height: 36,
+    expandedWidth: 420,
+    expandedHeight: 160,
+    showMusicWidget: true,
+    showNotifications: true,
+    animationSpeed: 'normal',
+  },
+  appearance: {
+    autoAccent: true,
+    accentColor: '#38bdf8',
+    fontId: 'segoe',
+    cornerRadius: 18,
+    surface: 'forest',
+  },
+  notch: {
+    mode: 'island',
+    showRestingTitle: true,
+    titleCardArt: false,
+    showVolumeControl: true,
+    showLyrics: true,
+    openAtMusic: true,
+    progressStyle: 'wavy',
+  },
+  hideWindowsTaskbar: true,
+  launchAtStartup: false,
+  theme: 'dark',
+  pinnedApps: [],
+  pinnedAppMeta: {},
+}
+
+function isPlainObject(v: unknown): v is Record<string, any> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+export function deepMerge<T extends Record<string, any>>(base: T, patch: DeepPartial<T>): T {
+  const out: Record<string, any> = { ...base }
+  for (const key of Object.keys(patch)) {
+    const pv = (patch as Record<string, any>)[key]
+    if (pv === undefined) continue
+    const bv = out[key]
+    out[key] = isPlainObject(bv) && isPlainObject(pv) ? deepMerge(bv, pv) : pv
+  }
+  return out as T
+}

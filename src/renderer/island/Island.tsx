@@ -61,6 +61,7 @@ export const Island: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const camStreamRef = useRef<MediaStream | null>(null)
   const micTestCleanupRef = useRef<(() => void) | null>(null)
+  const lastSmtcPosRef = useRef<number>(0)
 
   // Dashboard state (Focus timer + System stats + Weather)
   const [focusMins,    setFocusMins]    = useState(25)
@@ -291,12 +292,21 @@ export const Island: React.FC = () => {
       if (!info || !info.title) { setMedia(null); return }
       setMedia(prev => {
         const sameTrack = prev && prev.title === info.title
-        if (!sameTrack) return info
+        if (!sameTrack) {
+          lastSmtcPosRef.current = info.position
+          return info
+        }
+        const smtcChanged = info.position !== lastSmtcPosRef.current
+        lastSmtcPosRef.current = info.position
         const inCooldown = Date.now() < controlCooldownRef.current
-        const syncedPos =
-          info.position > 0 && (Math.abs(info.position - prev.position) > 3 || !prev.isPlaying)
+        const finishedReplay = !prev.isPlaying && info.isPlaying && prev.duration > 0 && prev.position >= prev.duration - 2
+        const syncedPos = inCooldown
+          ? prev.position
+          : finishedReplay
             ? info.position
-            : prev.position
+            : (smtcChanged && (Math.abs(info.position - prev.position) >= 2 || !prev.isPlaying))
+              ? info.position
+              : prev.position
         return {
           ...info,
           isPlaying: inCooldown ? prev.isPlaying : info.isPlaying,
@@ -471,6 +481,9 @@ export const Island: React.FC = () => {
     if (a === 'play' || a === 'pause') {
       controlCooldownRef.current = Date.now() + 1800
       setMedia(prev => prev ? { ...prev, isPlaying: a === 'play' } : prev)
+    } else if (a === 'prev' || a === 'next') {
+      lastSmtcPosRef.current = 0
+      setMedia(prev => prev ? { ...prev, position: 0 } : prev)
     }
     api?.controlMedia?.(a)
   }, [api])
@@ -982,10 +995,22 @@ export const Island: React.FC = () => {
                           {/* Wavy progress bar */}
                           <WavyProgress
                             progress={media.duration > 0 ? Math.min(1, media.position / media.duration) : Math.min(0.95, media.position / 210)}
+                            duration={media.duration}
                             playing={media.isPlaying}
                             accent={accent}
                             leftText={media.position > 0 ? fmtTime(media.position) : '0:00'}
-                            rightText={media.duration > 0 ? `-${fmtTime(Math.max(0, media.duration - media.position))}` : '-0:00'}
+                            rightText={media.duration > 0 ? fmtTime(media.duration) : '0:00'}
+                            onSeek={async (sec) => {
+                              const prevPos = media.position
+                              const trackTitle = media.title
+                              controlCooldownRef.current = Date.now() + 2000
+                              setMedia(prev => prev ? { ...prev, position: sec } : prev)
+                              const ok = await api?.seekMedia?.(sec)
+                              if (!ok) {
+                                controlCooldownRef.current = 0
+                                setMedia(prev => prev && prev.title === trackTitle ? { ...prev, position: prevPos } : prev)
+                              }
+                            }}
                           />
                         </>
                       ) : (
@@ -1960,10 +1985,30 @@ function extractArtColor(base64: string): Promise<string | null> {
   })
 }
 
-const WavyProgress: React.FC<{ progress: number; playing: boolean; accent: string; leftText: string; rightText: string }> = ({
-  progress, playing, accent, leftText, rightText
-}) => {
-  const pct = Math.max(0, Math.min(99, progress * 100))
+const WavyProgress: React.FC<{
+  progress: number
+  duration: number
+  playing: boolean
+  accent: string
+  leftText: string
+  rightText: string
+  onSeek?: (sec: number) => void
+}> = ({ progress, duration, playing, accent, leftText, rightText, onSeek }) => {
+  const barRef = useRef<HTMLDivElement>(null)
+  const [dragFrac, setDragFrac] = useState<number | null>(null)
+
+  const calcFrac = (clientX: number) => {
+    const rect = barRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0) return 0
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+  }
+
+  const effectiveFrac = dragFrac !== null ? dragFrac : progress
+  const pct = Math.max(0, Math.min(99, effectiveFrac * 100))
+  const shownPos = dragFrac !== null && duration > 0 ? Math.round(dragFrac * duration) : null
+  const dispLeft = shownPos !== null ? fmtTime(shownPos) : leftText
+  const dispRight = rightText
+
   // Exact 20px period across 520px (26 cycles) so CSS translateX(-20px) loops seamlessly
   const period = 20
   const waveW = 520
@@ -1975,7 +2020,27 @@ const WavyProgress: React.FC<{ progress: number; playing: boolean; accent: strin
   const wavePath = pts.join(' ')
   return (
     <div className="wavy-wrap">
-      <div className="wavy-bar">
+      <div
+        ref={barRef}
+        className="wavy-bar"
+        style={{ cursor: duration > 0 ? 'pointer' : 'default', touchAction: 'none' }}
+        onPointerDown={(e) => {
+          if (duration <= 0 || !onSeek) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          setDragFrac(calcFrac(e.clientX))
+        }}
+        onPointerMove={(e) => {
+          if (dragFrac === null) return
+          setDragFrac(calcFrac(e.clientX))
+        }}
+        onPointerUp={(e) => {
+          if (dragFrac === null) return
+          const f = calcFrac(e.clientX)
+          setDragFrac(null)
+          onSeek?.(Math.round(f * duration))
+        }}
+        onPointerCancel={() => setDragFrac(null)}
+      >
         <div className="wavy-played" style={{ width: `${pct}%` }}>
           <svg viewBox={`0 0 ${waveW} 12`} preserveAspectRatio="none" className={`wavy-svg${playing ? ' playing' : ''}`}>
             <path d={wavePath} fill="none" stroke={accent} strokeWidth="2" strokeLinecap="round" />
@@ -1985,8 +2050,8 @@ const WavyProgress: React.FC<{ progress: number; playing: boolean; accent: strin
         <div className="wavy-rest" />
       </div>
       <div className="wavy-times">
-        <span>{leftText}</span>
-        <span>{rightText}</span>
+        <span>{dispLeft}</span>
+        <span>{dispRight}</span>
       </div>
     </div>
   )

@@ -1,9 +1,12 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { configBridge } from './configBridge'
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  ...configBridge,
   // Media
   getCurrentMedia: ()              => ipcRenderer.invoke('media:current'),
   controlMedia:    (a: string)     => ipcRenderer.invoke('media:control', a),
+  seekMedia:       (posSec: number) => ipcRenderer.invoke('media:seek', posSec),
 
   // Volume & Audio Devices
   getVolume:             ()           => ipcRenderer.invoke('volume:get'),

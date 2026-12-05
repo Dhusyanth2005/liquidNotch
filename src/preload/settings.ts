@@ -1,8 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { configBridge } from './configBridge'
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  getConfig: (key: string) => ipcRenderer.invoke('config:get', key),
-  setConfig: (key: string, value: any) => ipcRenderer.invoke('config:set', key, value),
-  getAllConfig: () => ipcRenderer.invoke('config:getAll'),
-  restartApp: () => ipcRenderer.invoke('app:restart')
+  ...configBridge,
+  restartApp: () => ipcRenderer.invoke('app:restart'),
 })

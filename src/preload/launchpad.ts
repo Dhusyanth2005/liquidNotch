@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { configBridge } from './configBridge'
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  ...configBridge,
   getInstalledApps: () => ipcRenderer.invoke('launchpad:apps'),
   launchApp: (appId: string) => ipcRenderer.invoke('launchpad:launch', appId),
   close: () => ipcRenderer.invoke('window:closeLaunchpad'),

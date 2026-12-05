@@ -44,6 +44,17 @@ import {
 } from 'lucide-react'
 import previewCover from './preview-cover.jpg'
 import GradualBlur from '../shared/GradualBlur'
+import { useAppConfig } from '../shared/useConfig'
+import {
+  ACCENT_PRESETS,
+  FONT_OPTIONS,
+  PROGRESS_STYLES,
+  SURFACE_OPTIONS,
+  type NotchMode,
+  type ProgressStyleId,
+  type SurfaceId,
+  type TaskbarMode,
+} from '../../shared/configSchema'
 
 type Tab =
   | 'general'
@@ -83,125 +94,50 @@ const tabs: { id: Tab; label: string }[] = [
 
 const APP_VERSION = '0.1.0'
 
-type SurfaceId = 'forest' | 'black' | 'glass' | 'white' | 'lavender' | 'acrylic'
-type ProgressStyleId = 'wavy' | 'line' | 'comet' | 'segmented' | 'eq'
-
-const PROGRESS_STYLES: { id: ProgressStyleId; label: string }[] = [
-  { id: 'wavy', label: 'Wavy' },
-  { id: 'line', label: 'Line' },
-  { id: 'comet', label: 'Comet' },
-  { id: 'segmented', label: 'Segmented' },
-  { id: 'eq', label: 'Waveform' },
-]
-
-const ACCENT_PRESETS = [
-  { name: 'Sky', hex: '#38bdf8' },
-  { name: 'Purple', hex: '#a855f7' },
-  { name: 'Pink', hex: '#f472b6' },
-  { name: 'Mint', hex: '#34d399' },
-  { name: 'Amber', hex: '#f59e0b' },
-  { name: 'Coral', hex: '#fb7185' },
-  { name: 'Snow', hex: '#f4f4f5' },
-]
-
-const FONT_OPTIONS = [
-  { id: 'segoe', label: 'Segoe UI', family: "'Segoe UI', system-ui, sans-serif" },
-  { id: 'bahnschrift', label: 'Bahnschrift', family: "'Bahnschrift', sans-serif" },
-  { id: 'calibri', label: 'Calibri', family: "'Calibri', sans-serif" },
-  { id: 'candara', label: 'Candara', family: "'Candara', sans-serif" },
-  { id: 'mono', label: 'Cascadia', family: "'Cascadia Mono', 'Cascadia Code', 'Consolas', monospace" },
-  { id: 'inter', label: 'Inter', family: "'Inter', 'Segoe UI', sans-serif" },
-]
-
-const SURFACE_OPTIONS: {
-  id: SurfaceId
-  label: string
-  bg: string
-  border: string
-  text: string
-  subText: string
-  swatch: string
-}[] = [
-  {
-    id: 'forest',
-    label: 'Forest',
-    bg: 'rgba(0, 0, 0, 0.78)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    text: '#ffffff',
-    subText: 'rgba(255,255,255,0.52)',
-    swatch: 'linear-gradient(135deg, rgba(255,255,255,0.14), rgba(0,0,0,0.88))',
-  },
-  {
-    id: 'black',
-    label: 'Black',
-    bg: '#08080c',
-    border: '1px solid rgba(255,255,255,0.12)',
-    text: '#ffffff',
-    subText: 'rgba(255,255,255,0.52)',
-    swatch: '#08080c',
-  },
-  {
-    id: 'glass',
-    label: 'Glass',
-    bg: 'rgba(18, 18, 26, 0.56)',
-    border: '1px solid rgba(255,255,255,0.2)',
-    text: '#ffffff',
-    subText: 'rgba(255,255,255,0.6)',
-    swatch: 'linear-gradient(135deg, rgba(255,255,255,0.28), rgba(18,18,26,0.6))',
-  },
-  {
-    id: 'white',
-    label: 'White',
-    bg: 'rgba(244, 244, 248, 0.92)',
-    border: '1px solid rgba(0,0,0,0.12)',
-    text: '#111115',
-    subText: 'rgba(17,17,21,0.58)',
-    swatch: '#f4f4f8',
-  },
-  {
-    id: 'lavender',
-    label: 'Lavender',
-    bg: 'rgba(34, 22, 56, 0.86)',
-    border: '1px solid rgba(192, 132, 252, 0.28)',
-    text: '#faf5ff',
-    subText: 'rgba(233, 213, 255, 0.65)',
-    swatch: 'linear-gradient(135deg, #6b21a8, #2e1065)',
-  },
-  {
-    id: 'acrylic',
-    label: 'Acrylic',
-    bg: 'rgba(28, 30, 38, 0.76)',
-    border: '1px solid rgba(255,255,255,0.16)',
-    text: '#ffffff',
-    subText: 'rgba(255,255,255,0.58)',
-    swatch: 'linear-gradient(135deg, rgba(148,163,184,0.35), rgba(30,41,59,0.85))',
-  },
-]
-
 export const Settings: React.FC = () => {
+  const { config, patchConfig } = useAppConfig()
   const [tab, setTab] = useState<Tab>('general')
   const [query, setQuery] = useState('')
   const [previewState, setPreviewState] = useState<'resting' | 'open'>('resting')
-  const [notchMode, setNotchMode] = useState<'notch' | 'island'>('island')
-  const [taskbarMode, setTaskbarMode] = useState<'floating' | 'docked' | 'blurred'>('floating')
-  const [showDockedEffect, setShowDockedEffect] = useState(true)
-  const [taskbarAutoHide, setTaskbarAutoHide] = useState(true)
-  const dockMouseX = useMotionValue(Infinity)
-  const [showRestingTitle, setShowRestingTitle] = useState(true)
-  const [showVolumeControl, setShowVolumeControl] = useState(true)
-  const [showLyrics, setShowLyrics] = useState(true)
-  const [openAtMusic, setOpenAtMusic] = useState(true)
-  const [progressStyle, setProgressStyle] = useState<ProgressStyleId>('wavy')
   const [previewVol, setPreviewVol] = useState(72)
-  const [previewAmbient, setPreviewAmbient] = useState(false)
-  const [runAtStartup, setRunAtStartup] = useState(false)
+  const dockMouseX = useMotionValue(Infinity)
 
-  // Appearance UI state (no backend wiring yet)
-  const [autoAccent, setAutoAccent] = useState(true)
-  const [accentColor, setAccentColor] = useState('#38bdf8')
-  const [fontId, setFontId] = useState('segoe')
-  const [cornerRadius, setCornerRadius] = useState(18)
-  const [surface, setSurface] = useState<SurfaceId>('forest')
+  const notchMode = config.notch.mode
+  const setNotchMode = (mode: NotchMode) => patchConfig({ notch: { mode } })
+  const taskbarMode = config.taskbar.mode
+  const setTaskbarMode = (mode: TaskbarMode) => patchConfig({ taskbar: { mode } })
+  const showDockedEffect = config.taskbar.showDockedEffect
+  const setShowDockedEffect = (showDockedEffect: boolean) => patchConfig({ taskbar: { showDockedEffect } })
+  const taskbarAutoHide = config.taskbar.autohide
+  const setTaskbarAutoHide = (autohide: boolean) => patchConfig({ taskbar: { autohide } })
+  const showRestingTitle = config.notch.showRestingTitle
+  const setShowRestingTitle = (showRestingTitle: boolean) => patchConfig({ notch: { showRestingTitle } })
+  const previewAmbient = config.notch.titleCardArt
+  const setPreviewAmbient = (v: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof v === 'function' ? v(config.notch.titleCardArt) : v
+    patchConfig({ notch: { titleCardArt: next } })
+  }
+  const showVolumeControl = config.notch.showVolumeControl
+  const setShowVolumeControl = (showVolumeControl: boolean) => patchConfig({ notch: { showVolumeControl } })
+  const showLyrics = config.notch.showLyrics
+  const setShowLyrics = (showLyrics: boolean) => patchConfig({ notch: { showLyrics } })
+  const openAtMusic = config.notch.openAtMusic
+  const setOpenAtMusic = (openAtMusic: boolean) => patchConfig({ notch: { openAtMusic } })
+  const progressStyle = config.notch.progressStyle
+  const setProgressStyle = (progressStyle: ProgressStyleId) => patchConfig({ notch: { progressStyle } })
+  const runAtStartup = config.launchAtStartup
+  const setRunAtStartup = (launchAtStartup: boolean) => patchConfig({ launchAtStartup })
+
+  const autoAccent = config.appearance.autoAccent
+  const setAutoAccent = (autoAccent: boolean) => patchConfig({ appearance: { autoAccent } })
+  const accentColor = config.appearance.accentColor
+  const setAccentColor = (accentColor: string) => patchConfig({ appearance: { accentColor } })
+  const fontId = config.appearance.fontId
+  const setFontId = (fontId: string) => patchConfig({ appearance: { fontId } })
+  const cornerRadius = config.appearance.cornerRadius
+  const setCornerRadius = (cornerRadius: number) => patchConfig({ appearance: { cornerRadius } })
+  const surface = config.appearance.surface
+  const setSurface = (surface: SurfaceId) => patchConfig({ appearance: { surface } })
 
   const effectiveAccent = autoAccent ? '#e89b6c' : accentColor
   const activeFont = FONT_OPTIONS.find((f) => f.id === fontId) ?? FONT_OPTIONS[0]

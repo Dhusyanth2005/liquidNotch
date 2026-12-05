@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { configBridge } from './configBridge'
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  ...configBridge,
   getVolume: () => ipcRenderer.invoke('volume:get'),
   setVolume: (level: number) => ipcRenderer.invoke('volume:set', level),
   getBrightness: () => ipcRenderer.invoke('brightness:get'),

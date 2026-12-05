@@ -1510,10 +1510,10 @@ try {
             if ($tl) {
                 $dur = [Math]::Max(0, [int]$tl.EndTime.TotalSeconds)
                 $rawPos = $tl.Position.TotalSeconds
-                if ($best.p -and $tl.LastUpdatedTime.Year -gt 2000 -and $dur -gt 0) {
+                if ($best.p -and $tl.LastUpdatedTime.Year -gt 2000) {
                     $elapsed = ([DateTimeOffset]::Now - $tl.LastUpdatedTime).TotalSeconds
                     if ($elapsed -gt 0 -and $elapsed -lt 3600) {
-                        $rawPos = [Math]::Min($dur, $rawPos + $elapsed)
+                        $rawPos = if ($dur -gt 0) { [Math]::Min($dur, $rawPos + $elapsed) } else { $rawPos + $elapsed }
                     }
                 }
                 $pos = [Math]::Max(0, [int]$rawPos)
@@ -1680,10 +1680,10 @@ while ($true) {
                 if ($tl) {
                     $dur = [Math]::Max(0, [int]$tl.EndTime.TotalSeconds)
                     $rawPos = $tl.Position.TotalSeconds
-                    if ($best.p -and $tl.LastUpdatedTime.Year -gt 2000 -and $dur -gt 0) {
+                    if ($best.p -and $tl.LastUpdatedTime.Year -gt 2000) {
                         $elapsed = ([DateTimeOffset]::Now - $tl.LastUpdatedTime).TotalSeconds
                         if ($elapsed -gt 0 -and $elapsed -lt 3600) {
-                            $rawPos = [Math]::Min($dur, $rawPos + $elapsed)
+                            $rawPos = if ($dur -gt 0) { [Math]::Min($dur, $rawPos + $elapsed) } else { $rawPos + $elapsed }
                         }
                     }
                     $pos = [Math]::Max(0, [int]$rawPos)
@@ -1858,6 +1858,43 @@ public class MediaKeyExt { [DllImport("user32.dll")] public static extern void k
 }
 `
     await runPS(script, 5000)
+  },
+  async seekMedia(positionSec: number): Promise<boolean> {
+    const ticks = Math.max(0, Math.round(positionSec * 10_000_000))
+    const script = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime 2>$null
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime] | Out-Null
+$asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and
+    $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq ('IAsyncOperation' + [char]96 + '1')
+})[0]
+function WinRTAwait($op, $T) {
+    $t = $asTaskM.MakeGenericMethod($T).Invoke($null, @($op))
+    $t.Wait(3000) | Out-Null; return $t.Result
+}
+try {
+    $mgr = WinRTAwait ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+    $all = if ($mgr) { @($mgr.GetSessions()) } else { @() }
+    $target = $null
+    foreach ($s in $all) {
+        try {
+            $pb = $s.GetPlaybackInfo()
+            if ($pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing) {
+                $target = $s; break
+            }
+        } catch {}
+    }
+    if (-not $target -and $mgr) { $target = $mgr.GetCurrentSession() }
+    if ($target) {
+        $ok = WinRTAwait ($target.TryChangePlaybackPositionAsync([long]${ticks})) ([bool])
+        if ($ok) { Write-Output '1' } else { Write-Output '0' }
+    } else {
+        Write-Output '0'
+    }
+} catch { Write-Output '0' }
+`
+    const out = await runPS(script, 5000)
+    return out.trim() === '1'
   },
   mediaPlay(): void  { void this.controlMedia('play') },
   mediaPause(): void { void this.controlMedia('pause') },

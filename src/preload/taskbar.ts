@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { configBridge } from './configBridge'
 
 contextBridge.exposeInMainWorld('electronAPI', {
   // Apps
@@ -17,8 +18,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // Config
-  getConfig: (key: string) => ipcRenderer.invoke('config:get', key),
-  setConfig: (key: string, value: any) => ipcRenderer.invoke('config:set', key, value),
+  ...configBridge,
 
   // Windows
   openSettings: () => ipcRenderer.invoke('window:openSettings'),
