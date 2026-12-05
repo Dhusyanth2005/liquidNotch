@@ -5,7 +5,7 @@ import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useAppConfig } from '../shared/useConfig'
-import { FONT_OPTIONS, SURFACE_OPTIONS } from '../../shared/configSchema'
+import { FONT_OPTIONS, SURFACE_OPTIONS, type ProgressStyleId } from '../../shared/configSchema'
 import { useGlassSurface, GlassSurfaceSvg } from '../shared/GlassSurface'
 import {
   Music, Globe, Bell, BellOff, Folder, Clipboard, LayoutGrid,
@@ -33,10 +33,10 @@ const PILL_W = 220; const PILL_H = 36
 const EXP_W  = 500; const EXP_H  = 220
 
 export const Island: React.FC = () => {
-  const { config } = useAppConfig()
+  const { config, patchConfig } = useAppConfig()
   const [expanded,   setExpanded]   = useState(false)
   const [tab,        setTab]        = useState<Tab>('music')
-  const [ambientBg,  setAmbientBg]  = useState(() => localStorage.getItem('ln_ambient_bg') === '1')
+  const ambientBg = config.notch.titleCardArt
   const [media,      setMedia]      = useState<MediaInfo | null>(null)
   const [artColor,   setArtColor]   = useState('#d8b4fe')
 
@@ -231,8 +231,23 @@ export const Island: React.FC = () => {
     : (SURFACE_OPTIONS.find(s => s.id === config.appearance.surface) ?? SURFACE_OPTIONS[0])
   const isLight       = !ambientActive && config.appearance.surface === 'white'
   const isGlass       = !ambientActive && config.appearance.surface === 'glass'
-  const currentRadius = expanded ? Math.max(14, config.appearance.cornerRadius + 6) : activeReminder ? 24 : 999
-  const liquidGlass   = useGlassSurface({ enabled: isGlass, borderRadius: currentRadius })
+  const isNotchMode   = config.notch.mode === 'notch'
+  const currentRadius = expanded ? Math.max(14, config.appearance.cornerRadius + 6) : activeReminder ? 24 : (isNotchMode ? 14 : 999)
+  const restPillW     = (!expanded && !activeReminder && !liveNotif && media && !config.notch.showRestingTitle) ? 128 : PILL_W
+  const notchEar      = isNotchMode ? 14 : 0
+  const targetW       = (expanded ? EXP_W : activeReminder ? 480 : restPillW) + notchEar * 2
+  const targetH       = expanded ? (tab === 'dashboard' && showReminderForm ? EXP_H + 50 : EXP_H) : activeReminder ? 74 : PILL_H
+  const buildNotchPath = (w: number, h: number, ear: number, r: number) => {
+    const cr = Math.min(r, h / 2 - 1)
+    return `M 0,0 Q ${ear},0 ${ear},${ear} L ${ear},${h - cr} Q ${ear},${h} ${ear + cr},${h} L ${w - ear - cr},${h} Q ${w - ear},${h} ${w - ear},${h - cr} L ${w - ear},${ear} Q ${w - ear},0 ${w},0 Z`
+  }
+  const buildNotchClip = (w: number, h: number, ear: number, r: number) => `path('${buildNotchPath(w, h, ear, r)}')`
+  const liquidGlass   = useGlassSurface({
+    enabled: isGlass,
+    borderRadius: currentRadius,
+    clipPath2d: isNotchMode ? buildNotchPath(targetW, targetH, notchEar, currentRadius) : undefined,
+    edgeInsetX: notchEar,
+  })
   const autoExtracted = media?.albumArt ? artColor : (isLight ? '#111115' : '#ffffff')
   const accent        = config.appearance.autoAccent ? autoExtracted : config.appearance.accentColor
   const expandedRef        = useRef(false)
@@ -267,8 +282,9 @@ export const Island: React.FC = () => {
   const handleMouseEnter = useCallback(() => {
     if (leaveTimer.current) { clearTimeout(leaveTimer.current); leaveTimer.current = null }
     if (activeReminder) return
+    if (config.notch.openAtMusic) setTab('music')
     doExpand()
-  }, [doExpand, activeReminder])
+  }, [doExpand, activeReminder, config.notch.openAtMusic])
 
   const handleMouseLeave = useCallback(() => {
     if (camActive || openAudioMenu) return
@@ -291,11 +307,11 @@ export const Island: React.FC = () => {
 
   // ── Resize BrowserWindow ───────────────────────────────────────────────
   useEffect(() => {
-    const w = expanded ? EXP_W : activeReminder ? 480 : PILL_W
+    const w = expanded ? EXP_W : activeReminder ? 480 : restPillW
     const expH = tab === 'dashboard' && showReminderForm ? EXP_H + 50 : EXP_H
     const h = expanded ? expH : activeReminder ? 74 : PILL_H
     api?.resizeIsland?.(w, h)
-  }, [expanded, activeReminder, tab, showReminderForm, api])
+  }, [expanded, activeReminder, tab, showReminderForm, restPillW, api])
 
   // ── Load controls data ─────────────────────────────────────────────────
   const loadControls = useCallback(async () => {
@@ -763,7 +779,7 @@ export const Island: React.FC = () => {
     <div className="island-root">
       <motion.div
         ref={liquidGlass.ref}
-        className={`${expanded ? 'island-panel' : 'island-pill'}${isLight ? ' theme-light' : ''}${isGlass ? ' theme-glass' : ''}`}
+        className={`${expanded ? 'island-panel' : 'island-pill'}${isLight ? ' theme-light' : ''}${isGlass ? ' theme-glass' : ''}${isNotchMode ? ' notch-mode' : ''}`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onDragOver={e => {
@@ -786,27 +802,78 @@ export const Island: React.FC = () => {
           }
         }}
         animate={{
-          width:        expanded ? EXP_W : activeReminder ? 480 : PILL_W,
-          height:       expanded ? (tab === 'dashboard' && showReminderForm ? EXP_H + 50 : EXP_H) : activeReminder ? 74 : PILL_H,
-          borderRadius: currentRadius,
+          width:        targetW,
+          height:       targetH,
+          borderRadius: isNotchMode ? 0 : currentRadius,
+        }}
+        onUpdate={(latest) => {
+          if (!isNotchMode || !liquidGlass.ref.current) return
+          const w = Number(latest.width)
+          const h = Number(latest.height)
+          if (w > 0 && h > 0) {
+            liquidGlass.ref.current.style.clipPath = buildNotchClip(w, h, notchEar, currentRadius)
+          }
         }}
         transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
         style={{
           originX: '50%',
           originY: 0,
+          paddingLeft: notchEar,
+          paddingRight: notchEar,
           background: isGlass ? liquidGlass.backgroundColor : activeSurface.bg,
-          border: isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border,
+          border: isNotchMode ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border),
           color: activeSurface.text,
           fontFamily: activeFont.family,
+          ...(isNotchMode ? {
+            clipPath: buildNotchClip(targetW, targetH, notchEar, currentRadius),
+          } : {}),
           ...(isGlass ? {
             backdropFilter: liquidGlass.backdropFilter,
             WebkitBackdropFilter: liquidGlass.backdropFilter,
-            clipPath: `inset(0 round ${currentRadius}px)`,
-            boxShadow: liquidGlass.boxShadow,
+            ...(isNotchMode ? {} : { clipPath: `inset(0 round ${currentRadius}px)` }),
+            boxShadow: isNotchMode ? 'none' : liquidGlass.boxShadow,
           } : {}),
         }}
       >
         <GlassSurfaceSvg data={liquidGlass.svgData} />
+        {isNotchMode && (
+          <svg
+            aria-hidden="true"
+            viewBox={`0 0 ${targetW} ${targetH}`}
+            preserveAspectRatio="none"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              pointerEvents: 'none',
+              zIndex: 5,
+            }}
+          >
+            <path
+              d={buildNotchPath(targetW, targetH, notchEar, currentRadius)}
+              fill="none"
+              stroke={
+                isGlass
+                  ? 'rgba(255, 255, 255, 0.28)'
+                  : isLight
+                    ? 'rgba(0, 0, 0, 0.14)'
+                    : 'rgba(255, 255, 255, 0.14)'
+              }
+              strokeWidth="1.5"
+              vectorEffect="non-scaling-stroke"
+            />
+            {isGlass && (
+              <path
+                d={buildNotchPath(targetW, targetH, notchEar, currentRadius)}
+                fill="none"
+                stroke="rgba(255, 255, 255, 0.08)"
+                strokeWidth="5"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+          </svg>
+        )}
         {/* ── Dynamic Album-Art Ambient Background (small notch + music tab only) ── */}
         <AnimatePresence>
           {ambientActive && media?.albumArt && (
@@ -896,15 +963,17 @@ export const Island: React.FC = () => {
                   </div>
                 </div>
               ) : media ? (
-                <div className="pill-media">
+                <div className={`pill-media${config.notch.showRestingTitle ? '' : ' compact'}`}>
                   {media.albumArt
                     ? <img className="pill-art" src={`data:image/jpeg;base64,${media.albumArt}`} alt="art" />
                     : <div className="pill-art-placeholder"><Music size={12} strokeWidth={2} /></div>
                   }
-                  <div className="pill-track-wrap">
-                    <span className="pill-track">{media.title}</span>
-                    {media.artist && <span className="pill-artist">{media.artist}</span>}
-                  </div>
+                  {config.notch.showRestingTitle && (
+                    <div className="pill-track-wrap">
+                      <span className="pill-track">{media.title}</span>
+                      {media.artist && <span className="pill-artist">{media.artist}</span>}
+                    </div>
+                  )}
                   <div className="pill-eq">
                     {[1,2,3,4,5,6].map(i => (
                       <div key={i}
@@ -973,13 +1042,7 @@ export const Island: React.FC = () => {
                         color: accent
                       } : undefined}
                       title="Album art ambient background"
-                      onClick={() => {
-                        setAmbientBg(prev => {
-                          const next = !prev
-                          localStorage.setItem('ln_ambient_bg', next ? '1' : '0')
-                          return next
-                        })
-                      }}
+                      onClick={() => patchConfig({ notch: { titleCardArt: !ambientBg } })}
                     >
                       <Palette size={14} strokeWidth={1.75} />
                     </button>
@@ -1006,7 +1069,11 @@ export const Island: React.FC = () => {
                                 : <div className="album-placeholder"><Music size={28} strokeWidth={1.5} /></div>
                               }
                               <div className="album-note-badge" style={{ background: accent }}>
-                                <Music size={12} strokeWidth={2.2} color="#121216" />
+                                <Music
+                                  size={12}
+                                  strokeWidth={2.2}
+                                  color={accent.toLowerCase() === '#111115' ? '#ffffff' : '#121216'}
+                                />
                               </div>
                             </div>
                             <div className="music-info">
@@ -1029,12 +1096,17 @@ export const Island: React.FC = () => {
                             </div>
                           </div>
 
-                          {/* Wavy progress bar */}
+                          {/* Progress bar */}
                           <WavyProgress
                             progress={media.duration > 0 ? Math.min(1, media.position / media.duration) : Math.min(0.95, media.position / 210)}
                             duration={media.duration}
                             playing={media.isPlaying}
                             accent={accent}
+                            progressStyle={config.notch.progressStyle}
+                            showVolumeControl={config.notch.showVolumeControl}
+                            volume={muted ? 0 : volume}
+                            onVolumeChange={handleVolume}
+                            isLight={isLight}
                             leftText={media.position > 0 ? fmtTime(media.position) : '0:00'}
                             rightText={media.duration > 0 ? fmtTime(media.duration) : '0:00'}
                             onSeek={async (sec) => {
@@ -2064,10 +2136,28 @@ const WavyProgress: React.FC<{
   duration: number
   playing: boolean
   accent: string
+  progressStyle?: ProgressStyleId
+  showVolumeControl?: boolean
+  volume?: number
+  onVolumeChange?: (v: number) => void
+  isLight?: boolean
   leftText: string
   rightText: string
   onSeek?: (sec: number) => void
-}> = ({ progress, duration, playing, accent, leftText, rightText, onSeek }) => {
+}> = ({
+  progress,
+  duration,
+  playing,
+  accent,
+  progressStyle = 'wavy',
+  showVolumeControl = false,
+  volume = 75,
+  onVolumeChange,
+  isLight = false,
+  leftText,
+  rightText,
+  onSeek,
+}) => {
   const barRef = useRef<HTMLDivElement>(null)
   const [dragFrac, setDragFrac] = useState<number | null>(null)
 
@@ -2115,16 +2205,165 @@ const WavyProgress: React.FC<{
         }}
         onPointerCancel={() => setDragFrac(null)}
       >
-        <div className="wavy-played" style={{ width: `${pct}%` }}>
-          <svg viewBox={`0 0 ${waveW} 12`} preserveAspectRatio="none" className={`wavy-svg${playing ? ' playing' : ''}`}>
-            <path d={wavePath} fill="none" stroke={accent} strokeWidth="2" strokeLinecap="round" />
-          </svg>
-        </div>
-        <div className="wavy-thumb" />
-        <div className="wavy-rest" />
+        {progressStyle === 'wavy' && (
+          <>
+            <div className="wavy-played" style={{ width: `${pct}%` }}>
+              <svg viewBox={`0 0 ${waveW} 12`} preserveAspectRatio="none" className={`wavy-svg${playing ? ' playing' : ''}`}>
+                <path d={wavePath} fill="none" stroke={accent} strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </div>
+            <div className="wavy-thumb" />
+            <div className="wavy-rest" />
+          </>
+        )}
+        {progressStyle === 'line' && (
+          <>
+            <div className="pstyle-line-fill" style={{ width: `${pct}%`, background: accent }} />
+            <div className="wavy-thumb" />
+            <div className="wavy-rest" />
+          </>
+        )}
+        {progressStyle === 'comet' && (
+          <div
+            className="pstyle-comet-track"
+            style={{ background: isLight ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.18)' }}
+          >
+            <div
+              className="pstyle-comet-fill"
+              style={{
+                width: `${pct}%`,
+                transition: dragFrac !== null ? 'none' : undefined,
+                background: `linear-gradient(90deg, color-mix(in srgb, ${accent} 12%, transparent), ${accent} 78%, #ffffff 100%)`,
+                boxShadow: `0 0 3px color-mix(in srgb, ${accent} 28%, transparent)`,
+              }}
+            >
+              {[
+                { dy: -2.5, dx: -14, delay: 0, dur: 1.3 },
+                { dy: 1.5, dx: -16, delay: 0.25, dur: 1.2 },
+                { dy: 2.5, dx: -10, delay: 0.45, dur: 1.15 },
+                { dy: -1.8, dx: -11, delay: 0.65, dur: 1.25 },
+                { dy: -0.5, dx: -18, delay: 0.85, dur: 1.45 },
+              ].map((sp, i) => (
+                <motion.span
+                  key={i}
+                  className="pstyle-comet-sparkle"
+                  animate={playing ? {
+                    x: [0, sp.dx],
+                    y: [0, sp.dy],
+                    opacity: [0, 0.95, 0],
+                    scale: [0.4, 1, 0.2],
+                  } : { opacity: 0 }}
+                  transition={{
+                    duration: sp.dur,
+                    delay: sp.delay,
+                    repeat: Infinity,
+                    ease: 'easeOut',
+                  }}
+                  style={{
+                    right: 2,
+                    background: i === 1 ? accent : '#ffffff',
+                    boxShadow: `0 0 3px ${accent}`,
+                  }}
+                />
+              ))}
+              <motion.span
+                className="pstyle-comet-head"
+                animate={playing ? { scale: [1, 1.08, 1], opacity: [0.92, 1, 0.92] } : { scale: 1, opacity: 1 }}
+                transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+                style={{
+                  right: 0,
+                  background: '#ffffff',
+                  boxShadow: `0 0 4px 1px color-mix(in srgb, ${accent} 65%, transparent)`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+        {progressStyle === 'segmented' && (() => {
+          const segCount = 68
+          const exactIdx = effectiveFrac * (segCount - 1)
+          const restBg = isLight ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.24)'
+          return (
+            <div className="pstyle-seg-row">
+              {Array.from({ length: segCount }).map((_, i) => {
+                const played = i <= exactIdx
+                const dist = Math.abs(i - exactIdx)
+                const nearScale = dist < 1.2 ? 1.32 : dist < 2.4 ? 1.15 : 1
+                return (
+                  <span
+                    key={i}
+                    className={`pstyle-seg-dot${played ? ' played' : ''}${playing && played ? ' playing' : ''}`}
+                    style={{
+                      background: played ? accent : restBg,
+                      transform: `scale(${nearScale})`,
+                      animationDelay: playing && played ? `${(i % 12) * 0.09}s` : undefined,
+                    }}
+                  />
+                )
+              })}
+              <span
+                className={`pstyle-seg-thumb${playing ? ' playing' : ''}`}
+                style={{
+                  left: `${pct}%`,
+                  transition: dragFrac !== null ? 'none' : undefined,
+                  background: isLight ? '#111115' : '#ffffff',
+                  boxShadow: playing ? `0 0 6px color-mix(in srgb, ${accent} 65%, transparent)` : undefined,
+                }}
+              />
+            </div>
+          )
+        })()}
+        {progressStyle === 'eq' && (() => {
+          const eqBars = [
+            1.5, 1.5, 1.5, 2, 2.5, 3.5, 5, 7.5, 6, 9, 10.5, 6.5, 10, 12, 8, 6, 9, 11, 7.5, 10.5, 13, 9, 6.5, 10,
+            8, 11, 7.5, 9, 6, 4, 2.5, 2, 1.5, 2, 3.5, 6, 8, 6.5, 10, 12, 9, 11, 13, 10, 7.5, 10.5, 12,
+            8, 6, 9, 11, 13, 9.5, 6.5, 9, 10.5, 7.5, 10, 12, 8, 6, 7.5, 10, 6.5, 5, 7.5, 9, 6, 4, 3,
+            2, 1.5, 1.5, 1.5, 1.5,
+          ]
+          const exactIdx = effectiveFrac * (eqBars.length - 1)
+          const restBg = isLight ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.24)'
+          return (
+            <div className="pstyle-eq-row">
+              {eqBars.map((bh, i) => {
+                const played = i <= exactIdx
+                const isHead = Math.abs(i - exactIdx) < 1.6
+                return (
+                  <span
+                    key={i}
+                    className={`pstyle-eq-bar${played ? ' played' : ''}${playing && played ? ' playing' : ''}${isHead ? ' head' : ''}`}
+                    style={{
+                      height: bh,
+                      background: isHead ? (isLight ? '#111115' : '#ffffff') : (played ? accent : restBg),
+                      animationDelay: playing && played ? `${(i % 10) * 0.08}s` : undefined,
+                      animationDuration: playing && played ? `${0.68 + (i % 4) * 0.1}s` : undefined,
+                      boxShadow: isHead && playing ? `0 0 5px color-mix(in srgb, ${accent} 70%, transparent)` : undefined,
+                    }}
+                  />
+                )
+              })}
+            </div>
+          )
+        })()}
       </div>
       <div className="wavy-times">
         <span>{dispLeft}</span>
+        {showVolumeControl && onVolumeChange && (
+          <div className="music-vol-inline" onPointerDown={(e) => e.stopPropagation()}>
+            <Volume2 size={11} className="music-vol-ico" />
+            <div className="music-vol-track">
+              <div className="music-vol-fill" style={{ width: `${volume}%`, background: accent }} />
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={volume}
+                onChange={(e) => onVolumeChange(Number(e.target.value))}
+                className="music-vol-range"
+                aria-label="Volume"
+              />
+            </div>
+          </div>
+        )}
         <span>{dispRight}</span>
       </div>
     </div>

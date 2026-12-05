@@ -21,6 +21,7 @@ export type GlassSurfaceOptions = {
   mixBlendMode?: React.CSSProperties['mixBlendMode']
   refraction?: boolean
   clipPath2d?: string
+  edgeInsetX?: number
 }
 
 export type GlassSurfaceProps = GlassSurfaceOptions & {
@@ -79,6 +80,7 @@ function buildDisplacementMapUrl(params: {
   softId: string
   maskId: string
   clipPath2d?: string
+  edgeInsetX?: number
 }) {
   const {
     width,
@@ -94,12 +96,14 @@ function buildDisplacementMapUrl(params: {
     softId,
     maskId,
     clipPath2d,
+    edgeInsetX = 0,
   } = params
 
   const actualWidth = Math.max(2, Math.round(width))
   const actualHeight = Math.max(2, Math.round(height))
-  const edgeSize = Math.min(actualWidth, actualHeight) * (borderWidth * 0.5)
-  const clampedR = Math.min(borderRadius, actualWidth / 2, actualHeight / 2)
+  const innerW = Math.max(2, actualWidth - edgeInsetX * 2)
+  const edgeSize = Math.min(innerW, actualHeight) * (borderWidth * 0.5)
+  const clampedR = Math.min(borderRadius, innerW / 2, actualHeight / 2)
 
   const maskShape = clipPath2d
     ? `<path d="${clipPath2d}" fill="white"/>`
@@ -125,9 +129,9 @@ function buildDisplacementMapUrl(params: {
       </defs>
       <g mask="url(#${maskId})">
         <rect x="0" y="0" width="${actualWidth}" height="${actualHeight}" fill="black"></rect>
-        <rect x="0" y="0" width="${actualWidth}" height="${actualHeight}" rx="${clampedR}" fill="url(#${redGradId})" />
-        <rect x="0" y="0" width="${actualWidth}" height="${actualHeight}" rx="${clampedR}" fill="url(#${blueGradId})" style="mix-blend-mode: ${mixBlendMode}" />
-        <rect x="${edgeSize}" y="${edgeSize}" width="${Math.max(0, actualWidth - edgeSize * 2)}" height="${Math.max(0, actualHeight - edgeSize * 2)}" rx="${clampedR}" fill="hsl(0 0% ${brightness}% / ${opacity})" filter="url(#${softId})" />
+        <rect x="${edgeInsetX}" y="0" width="${innerW}" height="${actualHeight}" rx="${clampedR}" fill="url(#${redGradId})" />
+        <rect x="${edgeInsetX}" y="0" width="${innerW}" height="${actualHeight}" rx="${clampedR}" fill="url(#${blueGradId})" style="mix-blend-mode: ${mixBlendMode}" />
+        <rect x="${edgeInsetX + edgeSize}" y="${edgeSize}" width="${Math.max(0, innerW - edgeSize * 2)}" height="${Math.max(0, actualHeight - edgeSize * 2)}" rx="${clampedR}" fill="hsl(0 0% ${brightness}% / ${opacity})" filter="url(#${softId})" />
       </g>
     </svg>
   `
@@ -156,6 +160,7 @@ export function useGlassSurface({
   mixBlendMode = 'difference',
   refraction = true,
   clipPath2d,
+  edgeInsetX = 0,
 }: GlassSurfaceOptions) {
   const uniqueId = useId().replace(/:/g, '-')
   const filterId = `glass-filter-${uniqueId}`
@@ -221,6 +226,7 @@ export function useGlassSurface({
         softId,
         maskId,
         clipPath2d,
+        edgeInsetX,
       })
     : ''
 

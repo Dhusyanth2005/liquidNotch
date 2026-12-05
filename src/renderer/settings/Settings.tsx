@@ -432,7 +432,7 @@ export const Settings: React.FC = () => {
             )
           })() : tab !== 'general' && (() => {
             const isNotch = notchMode === 'notch'
-            const ear = 10
+            const ear = 14
             const restW = showRestingTitle ? (isNotch ? 240 : 220) : (isNotch ? 148 : 128)
             const w = previewState === 'resting' ? restW : (isNotch ? 510 : 490)
             const h = previewState === 'resting' ? 36 : 214
@@ -1743,10 +1743,10 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 2,
   },
   pSegItem: {
-    width: 2.5,
-    height: 2.5,
+    width: 3,
+    height: 3,
     flexShrink: 0,
-    borderRadius: 1,
+    borderRadius: 0,
   },
   pEqRow: {
     width: '100%',

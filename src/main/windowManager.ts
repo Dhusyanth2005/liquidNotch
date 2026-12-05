@@ -170,18 +170,19 @@ export class WindowManager {
   async createIslandWindow(): Promise<BrowserWindow> {
     const { width: screenWidth } = screen.getPrimaryDisplay().bounds
     const cfg = this.config.get('island')
+    const notchMode = this.config.get('notch')?.mode ?? 'island'
 
     const islandWidth  = cfg.width  ?? 220
     const islandHeight = cfg.height ?? 36
     // Keep the transparent BrowserWindow permanently at expanded size so
     // expand/collapse animations run purely on the GPU with zero DWM resize lag.
-    const winW = 520
+    const winW = 540
     const winH = 276
     const x = Math.round((screenWidth - winW) / 2)
 
     const win = new BrowserWindow({
       x,
-      y: 8,
+      y: notchMode === 'notch' ? 0 : 8,
       width:  winW,
       height: winH,
       transparent: true,
@@ -212,6 +213,7 @@ export class WindowManager {
     }
 
     this.windows.island = win
+    this.syncIslandPosition()
     this._islandW = islandWidth
     this._islandH = islandHeight
     this._islandVisible = true
@@ -253,9 +255,10 @@ export class WindowManager {
         cx <= notchX + this._islandW + 20
 
       // Cursor is physically inside the active notch bounds (pill or expanded)
+      const isNotch = (this.config.get('notch')?.mode ?? 'island') === 'notch'
       const inHitbox =
-        cy >= monY + 4 &&
-        cy <= monY + 8 + this._islandH + 12 &&
+        cy >= (isNotch ? monY : monY + 4) &&
+        cy <= monY + (isNotch ? 0 : 8) + this._islandH + 12 &&
         cx >= notchX - 12 &&
         cx <= notchX + this._islandW + 12
 
@@ -483,6 +486,15 @@ export class WindowManager {
         win.setOpacity(1)
       }
     }
+  }
+
+  syncIslandPosition(): void {
+    const win = this.windows.island
+    if (!win || win.isDestroyed()) return
+    const { bounds } = screen.getPrimaryDisplay()
+    const y = (this.config.get('notch')?.mode ?? 'island') === 'notch' ? bounds.y : bounds.y + 8
+    const cur = win.getBounds()
+    if (cur.y !== y) win.setBounds({ x: cur.x, y, width: cur.width, height: cur.height })
   }
 
   async openFocusWindow(mins: number, secLeft: number): Promise<void> {
