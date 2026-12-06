@@ -1,6 +1,6 @@
 {
   "name": "liquidnotch",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "iOS/macOS-inspired Liquid Glass desktop experience for Windows 11",
   "main": "out/main/index.js",
   "scripts": {
@@ -54,7 +54,8 @@
       {
         "provider": "github",
         "owner": "Dhusyanth2005",
-        "repo": "liquidNotch"
+        "repo": "liquidNotch",
+        "releaseType": "release"
       }
     ],
     "nsis": {
