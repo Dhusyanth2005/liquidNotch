@@ -282,12 +282,12 @@ export const Island: React.FC = () => {
   const handleMouseEnter = useCallback(() => {
     if (leaveTimer.current) { clearTimeout(leaveTimer.current); leaveTimer.current = null }
     if (activeReminder) return
-    if (config.notch.openAtMusic) setTab('music')
+    if (!expandedRef.current && config.notch.openAtMusic) setTab('music')
     doExpand()
   }, [doExpand, activeReminder, config.notch.openAtMusic])
 
   const handleMouseLeave = useCallback(() => {
-    if (camActive || openAudioMenu) return
+    if (camActive || openAudioMenu || document.activeElement?.tagName === 'INPUT') return
     leaveTimer.current = setTimeout(() => { doCollapse() }, 320)
   }, [doCollapse, camActive, openAudioMenu])
 
