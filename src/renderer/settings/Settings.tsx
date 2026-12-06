@@ -94,6 +94,14 @@ const tabs: { id: Tab; label: string }[] = [
 
 const APP_VERSION = '0.1.0'
 
+type UpdateStatusState = {
+  status: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
+  currentVersion: string
+  version?: string
+  percent?: number
+  message?: string
+}
+
 export const Settings: React.FC = () => {
   const { config, patchConfig } = useAppConfig()
   const [tab, setTab] = useState<Tab>('general')
@@ -101,6 +109,27 @@ export const Settings: React.FC = () => {
   const [previewState, setPreviewState] = useState<'resting' | 'open'>('resting')
   const [previewVol, setPreviewVol] = useState(72)
   const dockMouseX = useMotionValue(Infinity)
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusState>({
+    status: 'idle',
+    currentVersion: APP_VERSION,
+  })
+  const [updateDismissed, setUpdateDismissed] = useState(false)
+
+  useEffect(() => {
+    const api = (window as any).electronAPI
+    api?.getUpdateStatus?.().then((s: UpdateStatusState) => {
+      if (s) setUpdateStatus(s)
+    }).catch(() => {})
+    const off = api?.onUpdateStatus?.((s: UpdateStatusState) => {
+      if (s) {
+        setUpdateStatus(s)
+        if (s.status === 'available' || s.status === 'downloaded') {
+          setUpdateDismissed(false)
+        }
+      }
+    })
+    return () => { off?.() }
+  }, [])
 
   const notchMode = config.notch.mode
   const setNotchMode = (mode: NotchMode) => patchConfig({ notch: { mode } })
@@ -1138,12 +1167,132 @@ export const Settings: React.FC = () => {
                   />
                 </div>
               </div>
+            ) : tab === 'about' ? (
+              <div style={styles.card}>
+                <div style={styles.row}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>LiquidNotch</div>
+                    <div style={styles.rowDesc}>
+                      Version {updateStatus.currentVersion || APP_VERSION} · Windows 11 Dynamic Island & Taskbar
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    style={styles.updateActionBtn}
+                    onClick={() => (window as any).electronAPI?.openExternal?.('https://github.com/Dhusyanth2005/liquidNotch')}
+                  >
+                    GitHub
+                  </button>
+                </div>
+                <div style={styles.rowLast}>
+                  <div style={styles.rowText}>
+                    <div style={styles.rowLabel}>Software Update</div>
+                    <div style={styles.rowDesc}>
+                      {updateStatus.message || 'Check GitHub Releases for the latest version.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={updateStatus.status === 'checking' || updateStatus.status === 'downloading'}
+                    style={{
+                      ...styles.updateActionBtn,
+                      ...(updateStatus.status === 'available' || updateStatus.status === 'downloaded'
+                        ? { background: effectiveAccent, color: '#111115', borderColor: effectiveAccent }
+                        : {}),
+                      opacity: updateStatus.status === 'checking' || updateStatus.status === 'downloading' ? 0.65 : 1,
+                    }}
+                    onClick={() => {
+                      const api = (window as any).electronAPI
+                      if (updateStatus.status === 'available') api?.downloadUpdate?.()
+                      else if (updateStatus.status === 'downloaded') api?.installUpdate?.()
+                      else api?.checkForUpdates?.()
+                    }}
+                  >
+                    {updateStatus.status === 'checking'
+                      ? 'Checking…'
+                      : updateStatus.status === 'available'
+                        ? `Download v${updateStatus.version}`
+                        : updateStatus.status === 'downloading'
+                          ? `Downloading ${updateStatus.percent ?? 0}%`
+                          : updateStatus.status === 'downloaded'
+                            ? 'Restart & Install'
+                            : 'Check for updates'}
+                  </button>
+                </div>
+              </div>
             ) : (
               <div style={styles.placeholder}>Settings for “{activeLabel}” will go here.</div>
             )}
           </section>
         </main>
       </div>
+
+      {/* Bottom auto-update popup */}
+      <AnimatePresence>
+        {!updateDismissed && (updateStatus.status === 'available' || updateStatus.status === 'downloading' || updateStatus.status === 'downloaded') && (
+          <motion.div
+            initial={{ opacity: 0, y: 18, x: '-50%' }}
+            animate={{ opacity: 1, y: 0, x: '-50%' }}
+            exit={{ opacity: 0, y: 14, x: '-50%' }}
+            transition={{ duration: 0.18 }}
+            style={{
+              ...styles.updateToast,
+              background: isLight ? 'rgba(248, 248, 252, 0.96)' : 'rgba(20, 20, 28, 0.94)',
+              border: isLight ? '1px solid rgba(0, 0, 0, 0.12)' : '1px solid rgba(255, 255, 255, 0.16)',
+              color: activeSurface.text,
+            } as MotionStyle}
+          >
+            <div style={styles.updateToastInfo}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                {updateStatus.status === 'available'
+                  ? `Update v${updateStatus.version} available`
+                  : updateStatus.status === 'downloading'
+                    ? `Downloading v${updateStatus.version || ''}… ${updateStatus.percent ?? 0}%`
+                    : `Update v${updateStatus.version} ready to install`}
+              </span>
+              {updateStatus.status === 'downloading' && (
+                <div style={styles.updateProgressTrack}>
+                  <div
+                    style={{
+                      ...styles.updateProgressFill,
+                      width: `${updateStatus.percent ?? 0}%`,
+                      background: effectiveAccent,
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+            <div style={styles.updateToastActions}>
+              {updateStatus.status === 'available' && (
+                <button
+                  type="button"
+                  style={{ ...styles.updateToastBtn, background: effectiveAccent, color: '#111115' }}
+                  onClick={() => (window as any).electronAPI?.downloadUpdate?.()}
+                >
+                  Download
+                </button>
+              )}
+              {updateStatus.status === 'downloaded' && (
+                <button
+                  type="button"
+                  style={{ ...styles.updateToastBtn, background: effectiveAccent, color: '#111115' }}
+                  onClick={() => (window as any).electronAPI?.installUpdate?.()}
+                >
+                  Restart & Update
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Dismiss update notification"
+                style={{ ...styles.updateToastClose, color: activeSurface.subText }}
+                onClick={() => setUpdateDismissed(true)}
+              >
+                <X size={14} strokeWidth={2.2} />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -2079,5 +2228,75 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px dashed rgba(255,255,255,0.14)',
     fontSize: 14.5,
     color: 'rgba(255,255,255,0.45)',
+  },
+  updateActionBtn: {
+    padding: '7px 14px',
+    borderRadius: 9,
+    border: '1px solid var(--ln-border-md, rgba(255,255,255,0.18))',
+    background: 'var(--ln-chip, rgba(255,255,255,0.06))',
+    color: 'var(--ln-text, #fff)',
+    fontSize: 12.5,
+    fontWeight: 600,
+    fontFamily: 'inherit',
+    cursor: 'pointer',
+    flexShrink: 0,
+  },
+  updateToast: {
+    position: 'absolute',
+    bottom: 16,
+    left: '50%',
+    zIndex: 50,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 14,
+    minWidth: 340,
+    maxWidth: 480,
+    padding: '10px 14px',
+    borderRadius: 14,
+    backdropFilter: 'blur(20px)',
+    boxShadow: '0 12px 32px rgba(0,0,0,0.42)',
+  },
+  updateToastInfo: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  updateProgressTrack: {
+    width: '100%',
+    height: 4,
+    borderRadius: 99,
+    background: 'rgba(255,255,255,0.16)',
+    overflow: 'hidden',
+  },
+  updateProgressFill: {
+    height: '100%',
+    borderRadius: 99,
+    transition: 'width 0.2s ease',
+  },
+  updateToastActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  updateToastBtn: {
+    padding: '6px 12px',
+    borderRadius: 8,
+    border: 'none',
+    fontSize: 12,
+    fontWeight: 600,
+    fontFamily: 'inherit',
+    cursor: 'pointer',
+  },
+  updateToastClose: {
+    background: 'transparent',
+    border: 'none',
+    padding: 4,
+    display: 'grid',
+    placeItems: 'center',
+    cursor: 'pointer',
   },
 }

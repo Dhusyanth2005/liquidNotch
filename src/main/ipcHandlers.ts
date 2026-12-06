@@ -6,6 +6,7 @@ import os from 'os'
 import { native } from './nativeBridge'
 import type { WindowManager } from './windowManager'
 import type { ConfigManager } from './configManager'
+import { getUpdateStatus, checkForUpdates, downloadUpdate, installUpdate } from './updater'
 
 let stopMediaWatcher:   (() => void) | null = null
 let stopAppsWatcher:    (() => void) | null = null
@@ -157,7 +158,12 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
   const broadcastConfig = () => {
     const full = config.getAll()
     try {
-      app.setLoginItemSettings({ openAtLogin: !!full.launchAtStartup })
+      const openAtLogin = !!full.launchAtStartup
+      app.setLoginItemSettings(
+        app.isPackaged
+          ? { openAtLogin }
+          : { openAtLogin, path: process.execPath, args: [app.getAppPath()] }
+      )
     } catch { /* ignore */ }
     wm.syncIslandPosition()
     for (const win of BrowserWindow.getAllWindows()) {
@@ -174,6 +180,12 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
     config.patch(partial || {})
     return broadcastConfig()
   })
+
+  // ─── Auto-Updater ──────────────────────────────────────────────────────────
+  ipcMain.handle('updater:getStatus', () => getUpdateStatus())
+  ipcMain.handle('updater:check',     () => checkForUpdates())
+  ipcMain.handle('updater:download',  () => downloadUpdate())
+  ipcMain.handle('updater:install',   () => installUpdate())
   ipcMain.handle('config:getAll', () => config.getAll())
 
   // ─── Windows ───────────────────────────────────────────────────────────────

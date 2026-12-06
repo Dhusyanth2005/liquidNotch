@@ -3,6 +3,7 @@ import { join } from 'path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { WindowManager } from './windowManager'
 import { setupIpcHandlers } from './ipcHandlers'
+import { initUpdater } from './updater'
 import { ConfigManager } from './configManager'
 import { setupTray } from './tray'
 import { native } from './nativeBridge'
@@ -60,12 +61,18 @@ app.whenReady().then(async () => {
 
   const configManager = new ConfigManager()
   try {
-    app.setLoginItemSettings({ openAtLogin: !!configManager.get('launchAtStartup') })
+    const openAtLogin = !!configManager.get('launchAtStartup')
+    app.setLoginItemSettings(
+      app.isPackaged
+        ? { openAtLogin }
+        : { openAtLogin, path: process.execPath, args: [app.getAppPath()] }
+    )
   } catch { /* ignore */ }
   windowManager = new WindowManager(configManager)
 
   await windowManager.createAllWindows()
   setupIpcHandlers(windowManager, configManager)
+  initUpdater()
   tray = setupTray(windowManager)
 
   // Hide the native Windows taskbar & native toast popups so only LiquidNotch shows them
