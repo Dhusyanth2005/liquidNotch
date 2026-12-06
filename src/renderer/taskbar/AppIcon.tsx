@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useSpring, useTransform, type MotionStyle, type MotionValue } from 'framer-motion'
 import {
   Pin,
   PinOff,
@@ -25,6 +25,9 @@ import type { AppInfo } from './Taskbar'
 interface Props {
   app: AppInfo
   running: boolean
+  mouseX?: MotionValue<number>
+  dockEffect?: boolean
+  isLight?: boolean
   onClick: () => void
   onPin: () => void
   onUnpin: () => void
@@ -65,10 +68,23 @@ function exeBase(exe: string): string {
   return (exe.split(/[\\\/]/).pop() ?? exe).replace(/\.exe$/i, '')
 }
 
-export const AppIcon: React.FC<Props> = ({ app, running, onClick, onPin, onUnpin }) => {
+export const AppIcon: React.FC<Props> = ({ app, running, mouseX, dockEffect = false, isLight = false, onClick, onPin, onUnpin }) => {
   const [ctx, setCtx] = useState<ContextMenuState | null>(null)
   const [iconError, setIconError] = useState(false)
+  const [hovered, setHovered] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const dockEffectRef = useRef(dockEffect)
+  dockEffectRef.current = dockEffect
+  const fallbackX = useRef(Infinity)
+  const mv = mouseX ?? (fallbackX as unknown as MotionValue<number>)
+  const distance = useTransform(mv, (val: number) => {
+    if (!dockEffectRef.current || !Number.isFinite(val)) return 999
+    const bounds = btnRef.current?.getBoundingClientRect() ?? { x: 0, width: 0 }
+    return val - bounds.x - bounds.width / 2
+  })
+  const sizeTransform = useTransform(distance, [-90, 0, 90], [32, 48, 32])
+  const size = useSpring(sizeTransform, { mass: 0.1, stiffness: 180, damping: 14 })
   const displayName = exeBase(app.exe) || app.title
 
   // Close context menu on outside click
@@ -106,6 +122,7 @@ export const AppIcon: React.FC<Props> = ({ app, running, onClick, onPin, onUnpin
     <>
       <motion.div
         className={`app-icon-wrapper${!running ? ' app-icon-pinned-only' : ''}`}
+        style={dockEffect ? { height: 36, justifyContent: 'flex-end' } : undefined}
         initial={{ opacity: 0, scale: 0.5 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.5, width: 0 }}
@@ -114,12 +131,45 @@ export const AppIcon: React.FC<Props> = ({ app, running, onClick, onPin, onUnpin
         onContextMenu={handleContextMenu}
       >
         <motion.button
+          ref={btnRef}
           className="app-icon-btn"
           onClick={canClick ? onClick : undefined}
+          onMouseEnter={() => { if (dockEffect) setHovered(true) }}
+          onMouseLeave={() => setHovered(false)}
           whileTap={canClick ? { scale: 0.94 } : {}}
-          title={app.title || displayName}
-          style={{ cursor: canClick ? 'pointer' : 'default' }}
+          title={dockEffect ? undefined : (app.title || displayName)}
+          style={{
+            cursor: canClick ? 'pointer' : 'default',
+            position: 'relative',
+            ...(dockEffect ? { width: size, height: size, transformOrigin: 'bottom center' } : {}),
+          } as MotionStyle}
         >
+          <AnimatePresence>
+            {dockEffect && hovered && (
+              <motion.div
+                initial={{ opacity: 0, y: 6, x: '-50%' }}
+                animate={{ opacity: 1, y: 0, x: '-50%' }}
+                exit={{ opacity: 0, y: 2, x: '-50%' }}
+                style={{
+                  position: 'absolute',
+                  top: -28,
+                  left: '50%',
+                  padding: '2px 8px',
+                  borderRadius: 6,
+                  fontSize: 11,
+                  fontWeight: 500,
+                  whiteSpace: 'nowrap',
+                  pointerEvents: 'none',
+                  background: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(24,24,30,0.95)',
+                  border: isLight ? '1px solid rgba(0,0,0,0.12)' : '1px solid rgba(255,255,255,0.14)',
+                  color: isLight ? '#111115' : '#ffffff',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.28)',
+                } as MotionStyle}
+              >
+                {displayName}
+              </motion.div>
+            )}
+          </AnimatePresence>
           {hasIcon ? (
             <img
               src={`data:image/png;base64,${app.icon}`}

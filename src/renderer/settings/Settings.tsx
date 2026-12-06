@@ -286,6 +286,9 @@ export const Settings: React.FC = () => {
           {tab !== 'general' && tab === 'taskbar' ? (() => {
             const isDocked = taskbarMode === 'docked'
             const isBlurred = taskbarMode === 'blurred'
+            const tbLight = !isBlurred && isLight
+            const tbText = isBlurred ? '#ffffff' : activeSurface.text
+            const tbSubText = isBlurred ? 'rgba(255,255,255,0.6)' : activeSurface.subText
             const tbEar = 10
             const tbH = 52
             const tbR = Math.min(cornerRadius, 18)
@@ -309,13 +312,16 @@ export const Settings: React.FC = () => {
                 {isBlurred && (
                   <GradualBlur
                     position="bottom"
-                    height="92px"
-                    strength={2.4}
+                    height="6rem"
+                    strength={2}
                     layers={8}
-                    curve="bezier"
+                    curve="linear"
                     exponential
-                    saturation={1.2}
-                    tint={isLight ? 'rgba(244, 244, 248, 0.58)' : 'rgba(10, 10, 16, 0.58)'}
+                    tint="rgba(18, 15, 23, 0.6)"
+                    target="parent"
+                    opacity={1}
+                    saturation={1}
+                    hoverIntensity={1}
                     zIndex={1}
                   />
                 )}
@@ -362,7 +368,7 @@ export const Settings: React.FC = () => {
                       padding: isDocked ? `8px ${tbEar + 14}px` : '8px 14px',
                       boxShadow: isDocked || isBlurred ? 'none' : (isGlass ? 'inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 30px rgba(0,0,0,0.3)' : '0 10px 30px rgba(0,0,0,0.4)'),
                       fontFamily: activeFont.family,
-                      color: activeSurface.text,
+                      color: tbText,
                     }}
                   >
                     {!isDocked && !isBlurred && <GlassSurfaceSvg data={taskbarPreviewGlass.svgData} />}
@@ -371,7 +377,7 @@ export const Settings: React.FC = () => {
                       mouseX={dockMouseX}
                       enabled={!isBlurred && showDockedEffect}
                       title="Applications"
-                      isLight={isLight}
+                      isLight={tbLight}
                     >
                       <svg width="24" height="24" viewBox="0 0 100 100" fill="none">
                         <rect x="6" y="6" width="40" height="40" rx="11" fill="#0B5ED7" />
@@ -385,7 +391,7 @@ export const Settings: React.FC = () => {
                       </svg>
                     </DockIcon>
 
-                    <div style={{ ...styles.tbDivider, background: isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)' }} />
+                    <div style={{ ...styles.tbDivider, background: tbLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)' }} />
 
                     {/* Sample pinned + running apps */}
                     {[
@@ -400,27 +406,27 @@ export const Settings: React.FC = () => {
                         enabled={!isBlurred && showDockedEffect}
                         title={app.name}
                         bg={app.bg}
-                        isLight={isLight}
+                        isLight={tbLight}
                       >
                         <app.Icon size={16} color="#fff" strokeWidth={2} />
                       </DockIcon>
                     ))}
 
-                    <div style={{ ...styles.tbDivider, background: isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)' }} />
+                    <div style={{ ...styles.tbDivider, background: tbLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)' }} />
 
                     {/* Recycle Bin */}
                     <DockIcon
                       mouseX={dockMouseX}
                       enabled={!isBlurred && showDockedEffect}
                       title="Recycle Bin"
-                      isLight={isLight}
+                      isLight={tbLight}
                     >
                       <svg
                         width="17"
                         height="17"
                         viewBox="0 0 24 24"
                         fill="none"
-                        stroke={activeSurface.subText}
+                        stroke={tbSubText}
                         strokeWidth="2"
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -434,7 +440,7 @@ export const Settings: React.FC = () => {
                     </DockIcon>
 
                     {/* Wi-Fi + Speaker + Battery */}
-                    <div style={{ ...styles.tbTrayStatus, color: activeSurface.text }}>
+                    <div style={{ ...styles.tbTrayStatus, color: tbText }}>
                       <Wifi size={13} strokeWidth={2} />
                       <Volume2 size={13} strokeWidth={2} />
                       <span style={styles.tbBatWrap}>
@@ -444,12 +450,12 @@ export const Settings: React.FC = () => {
                     </div>
 
                     {/* Date, Time & Notification Bell */}
-                    <div style={{ ...styles.tbTrayDt, color: activeSurface.text }}>
+                    <div style={{ ...styles.tbTrayDt, color: tbText }}>
                       <div style={styles.tbDtStack}>
                         <span style={styles.tbTime}>12:42</span>
-                        <span style={{ ...styles.tbDate, color: activeSurface.subText }}>05-12-2026</span>
+                        <span style={{ ...styles.tbDate, color: tbSubText }}>05-12-2026</span>
                       </div>
-                      <Bell size={13} strokeWidth={2} style={{ color: activeSurface.subText }} />
+                      <Bell size={13} strokeWidth={2} style={{ color: tbSubText }} />
                     </div>
                   </div>
                 </div>

@@ -287,7 +287,9 @@ export const Island: React.FC = () => {
   }, [doExpand, activeReminder, config.notch.openAtMusic])
 
   const handleMouseLeave = useCallback(() => {
-    if (camActive || openAudioMenu || document.activeElement?.tagName === 'INPUT') return
+    const active = document.activeElement as HTMLInputElement | null
+    const isTypingText = active?.tagName === 'TEXTAREA' || (active?.tagName === 'INPUT' && active.type !== 'range' && active.type !== 'checkbox' && active.type !== 'radio')
+    if (camActive || openAudioMenu || isTypingText) return
     leaveTimer.current = setTimeout(() => { doCollapse() }, 320)
   }, [doCollapse, camActive, openAudioMenu])
 

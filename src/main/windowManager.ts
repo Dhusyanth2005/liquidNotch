@@ -49,21 +49,22 @@ export class WindowManager {
   async createTaskbarWindow(): Promise<BrowserWindow> {
     const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().bounds
     const cfg = this.config.get('taskbar')
+    const mode = cfg?.mode ?? 'floating'
 
     const taskbarHeight = cfg.height ?? 64
     const taskbarWidth  = cfg.width  ?? Math.round(screenWidth * 0.6)
     this._taskbarHeight = taskbarHeight
 
-    // Start hidden below the true bottom edge of the screen
-    const x = Math.round((screenWidth - taskbarWidth) / 2)
-    const yHidden = screenHeight + 10
-    const yShown  = screenHeight - taskbarHeight - 12
+    const winW = mode === 'blurred' ? screenWidth : Math.max(taskbarWidth, Math.round(screenWidth * 0.72))
+    const winH = 104
+    const x = mode === 'blurred' ? 0 : Math.round((screenWidth - winW) / 2)
+    const yShown = screenHeight - winH
 
     const win = new BrowserWindow({
       x,
       y: yShown,
-      width:  taskbarWidth,
-      height: taskbarHeight,
+      width:  winW,
+      height: winH,
       transparent: true,
       backgroundColor: '#00000000',
       frame: false,
@@ -81,8 +82,9 @@ export class WindowManager {
       }
     })
 
-    win.setIgnoreMouseEvents(true)
-    win.setOpacity(0)
+    const autohide = cfg?.autohide ?? true
+    win.setIgnoreMouseEvents(autohide)
+    win.setOpacity(autohide ? 0 : 1)
     win.showInactive()
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true)
@@ -96,18 +98,53 @@ export class WindowManager {
     }
 
     this.windows.taskbar = win
-    this._startAutoHide(win, screenWidth, screenHeight, taskbarWidth, taskbarHeight, x, yShown, yHidden)
+    if (!autohide) {
+      this._taskbarVisible = true
+      win.webContents.once('did-finish-load', () => {
+        if (!win.isDestroyed()) win.webContents.send('taskbar:visibility', true)
+      })
+    }
+    this._startAutoHide(win, screenWidth, screenHeight, taskbarWidth, taskbarHeight, x, yShown, screenHeight + 10)
     return win
+  }
+
+  syncTaskbarConfig(): void {
+    const win = this.windows.taskbar
+    if (!win || win.isDestroyed()) return
+    const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().bounds
+    const cfg = this.config.get('taskbar')
+    const mode = cfg?.mode ?? 'floating'
+    const autohide = cfg?.autohide ?? true
+    const taskbarWidth = cfg?.width ?? Math.round(screenWidth * 0.6)
+    const winW = mode === 'blurred' ? screenWidth : Math.max(taskbarWidth, Math.round(screenWidth * 0.72))
+    const winH = 104
+    const x = mode === 'blurred' ? 0 : Math.round((screenWidth - winW) / 2)
+    const y = screenHeight - winH
+    const cur = win.getBounds()
+    if (cur.x !== x || cur.y !== y || cur.width !== winW || cur.height !== winH) {
+      win.setBounds({ x, y, width: winW, height: winH })
+      win.setPosition(x, y)
+    }
+    if (!autohide) {
+      if (this._taskbarHideTimeout) {
+        clearTimeout(this._taskbarHideTimeout)
+        this._taskbarHideTimeout = null
+      }
+      this._taskbarVisible = true
+      if (!win.isVisible()) win.showInactive()
+      win.setOpacity(1)
+      win.webContents.send('taskbar:visibility', true)
+    }
   }
 
   private _startAutoHide(
     win: BrowserWindow,
-    _screenW: number,
+    screenW: number,
     screenH: number,
     barW: number,
     _barH: number,
-    xPos: number,
-    yShown: number,
+    _xPos: number,
+    _yShown: number,
     _yHidden: number
   ): void {
     if (this._taskbarAutoHideTimer) clearInterval(this._taskbarAutoHideTimer)
@@ -123,7 +160,13 @@ export class WindowManager {
         return
       }
 
+      const cfg = this.config.get('taskbar')
+      const autohide = cfg?.autohide ?? true
+      const mode = cfg?.mode ?? 'floating'
       const { x: cx, y: cy } = screen.getCursorScreenPoint()
+      const pillLeft = Math.round((screenW - barW) / 2) - 16
+      const pillRight = pillLeft + barW + 32
+      const pillTop = mode === 'floating' ? screenH - 72 : screenH - 64
 
       // Trigger open: cursor touches the last 3 px of screen bottom
       const atBottomEdge = cy >= screenH - 3
@@ -131,8 +174,20 @@ export class WindowManager {
       // Keep open: cursor is over (or within 8px above) the visible bar
       const overShownBar =
         this._taskbarVisible &&
-        cy >= yShown - TOP_TOLERANCE &&
-        cx >= xPos - 8 && cx <= xPos + barW + 8
+        cy >= pillTop - TOP_TOLERANCE &&
+        cx >= pillLeft && cx <= pillRight
+
+      if (!autohide) {
+        outsideSince = 0
+        if (!this._taskbarVisible) {
+          this._taskbarVisible = true
+          if (!win.isVisible()) win.showInactive()
+          win.setOpacity(1)
+          win.webContents.send('taskbar:visibility', true)
+        }
+        win.setIgnoreMouseEvents(!overShownBar)
+        return
+      }
 
       const shouldBeVisible = atBottomEdge || overShownBar
 
@@ -150,6 +205,8 @@ export class WindowManager {
           win.setAlwaysOnTop(true, 'screen-saver')
           win.moveTop()
           win.webContents.send('taskbar:visibility', true)
+        } else {
+          win.setIgnoreMouseEvents(!overShownBar && !atBottomEdge)
         }
       } else {
         // Start debounce timer on first miss

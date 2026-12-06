@@ -3,12 +3,13 @@ import '@fontsource/inter/400.css'
 import '@fontsource/inter/500.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
-import { motion, AnimatePresence, type MotionStyle } from 'framer-motion'
-import { Wifi, WifiOff, Volume2, VolumeX, Battery, BatteryCharging, Bell } from 'lucide-react'
+import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, type MotionStyle, type MotionValue } from 'framer-motion'
+import { Wifi, WifiOff, EthernetPort, Volume2, VolumeX, Battery, BatteryCharging, Bell } from 'lucide-react'
 import { AppIcon } from './AppIcon'
 import { useAppConfig } from '../shared/useConfig'
 import { FONT_OPTIONS, SURFACE_OPTIONS } from '../../shared/configSchema'
 import { useGlassSurface, GlassSurfaceSvg } from '../shared/GlassSurface'
+import GradualBlur from '../shared/GradualBlur'
 
 export interface AppInfo {
   pid: number
@@ -30,10 +31,16 @@ export const Taskbar: React.FC = () => {
   const { config } = useAppConfig()
   const activeFont = FONT_OPTIONS.find(f => f.id === config.appearance.fontId) ?? FONT_OPTIONS[0]
   const activeSurface = SURFACE_OPTIONS.find(s => s.id === config.appearance.surface) ?? SURFACE_OPTIONS[0]
-  const isLight = config.appearance.surface === 'white'
-  const isGlass = config.appearance.surface === 'glass'
+  const taskbarMode = config.taskbar.mode
+  const showDockedEffect = config.taskbar.showDockedEffect
+  const autohide = config.taskbar.autohide
+  const isDocked = taskbarMode === 'docked'
+  const isBlurred = taskbarMode === 'blurred'
+  const isLight = !isBlurred && config.appearance.surface === 'white'
+  const isGlass = !isBlurred && config.appearance.surface === 'glass'
+  const dockMouseX = useMotionValue(Infinity)
   const taskbarRadius = Math.max(10, config.appearance.cornerRadius + 4)
-  const liquidGlass = useGlassSurface({ enabled: isGlass, borderRadius: taskbarRadius })
+  const liquidGlass = useGlassSurface({ enabled: !isDocked && !isBlurred && isGlass, borderRadius: taskbarRadius })
   const [runningApps, setRunningApps] = useState<AppInfo[]>([])
   const [pinnedExes, setPinnedExes] = useState<string[]>([])
   const [pinnedMeta, setPinnedMeta] = useState<Record<string, PinnedMeta>>({})
@@ -42,9 +49,14 @@ export const Taskbar: React.FC = () => {
   const [time, setTime] = useState('')
   const [dateStr, setDateStr] = useState('')
   const [wifiConnected, setWifiConnected] = useState(true)
+  const [ethernetConnected, setEthernetConnected] = useState(false)
   const [volLevel, setVolLevel] = useState(75)
   const [batInfo, setBatInfo] = useState<{ percentage: number; isCharging: boolean }>({ percentage: 100, isCharging: false })
   const api = (window as any).electronAPI
+
+  useEffect(() => {
+    if (!autohide) setVisible(true)
+  }, [autohide])
 
   // ── Clock & Date ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -70,7 +82,10 @@ export const Taskbar: React.FC = () => {
         api.getVolume?.(),
         api.getBattery?.()
       ]).then(([w, v, b]) => {
-        if (w != null) setWifiConnected(!!w.connected)
+        if (w != null) {
+          setWifiConnected(!!w.connected)
+          setEthernetConnected(!!w.ethernetConnected)
+        }
         if (v != null) setVolLevel(Number(v))
         if (b != null) setBatInfo({ percentage: Number(b.percentage ?? 100), isCharging: !!b.isCharging })
       }).catch(() => {})
@@ -191,42 +206,86 @@ export const Taskbar: React.FC = () => {
   const isRunning = (app: AppInfo) => app.pid > 0
 
   return (
-    <div className="taskbar-wrapper">
-      <motion.div
-        ref={liquidGlass.ref}
-        className={`taskbar-pill${isLight ? ' theme-light' : ''}`}
-        initial={{ opacity: 0, y: 20, scale: 0.97 }}
-        animate={visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 20, scale: 0.97 }}
-        transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
-        style={{
-          background: isGlass ? liquidGlass.backgroundColor : activeSurface.bg,
-          border: isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border,
-          color: activeSurface.text,
-          borderRadius: taskbarRadius,
-          fontFamily: activeFont.family,
-          ...(isGlass ? {
-            backdropFilter: liquidGlass.backdropFilter,
-            WebkitBackdropFilter: liquidGlass.backdropFilter,
-            clipPath: `inset(0 round ${taskbarRadius}px)`,
-            boxShadow: liquidGlass.boxShadow,
-          } : {}),
-          ...({
-            '--glass-bg': isGlass ? 'rgb(0 0 0 / 0.26)' : activeSurface.bg,
-            '--glass-border': isLight ? 'rgba(0,0,0,0.12)' : isGlass ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.1)',
-            '--indicator': isLight ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.9)',
-          } as React.CSSProperties),
-        } as MotionStyle}
+    <div
+      className={`taskbar-wrapper mode-${taskbarMode}`}
+      style={{ paddingBottom: isDocked ? 0 : isBlurred ? 6 : 12 }}
+    >
+      {isBlurred && visible && (
+        <GradualBlur
+          position="bottom"
+          height="88px"
+          strength={2}
+          layers={8}
+          curve="linear"
+          exponential
+          tint="rgba(18, 15, 23, 0.6)"
+          target="parent"
+          opacity={1}
+          saturation={1}
+          hoverIntensity={1}
+          zIndex={1}
+        />
+      )}
+      <div
+        style={{ position: 'relative', zIndex: 2 }}
+        onMouseMove={(e) => {
+          if (!isBlurred && showDockedEffect) dockMouseX.set(e.clientX)
+        }}
+        onMouseLeave={() => dockMouseX.set(Infinity)}
       >
-        <GlassSurfaceSvg data={liquidGlass.svgData} />
-        {/* App Launcher (2x2 grid icon) */}
-        <motion.button
-          className="app-icon-btn"
-          onClick={() => api?.toggleLaunchpad?.()}
-          whileTap={{ scale: 0.94 }}
-          title="Applications"
-          style={{ cursor: 'pointer' }}
+        {isDocked && visible && (
+          <DockedWaveBackdrop
+            mouseX={dockMouseX}
+            enabled={showDockedEffect}
+            height={52}
+            ear={10}
+            radius={Math.min(config.appearance.cornerRadius, 18)}
+            fill={isGlass ? 'rgba(0, 0, 0, 0.42)' : activeSurface.bg}
+            stroke={isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.16)'}
+          />
+        )}
+        <motion.div
+          ref={isDocked || isBlurred ? undefined : liquidGlass.ref}
+          className={`taskbar-pill${isLight ? ' theme-light' : ''}`}
+          initial={{ opacity: 0, y: 20, scale: 0.97 }}
+          animate={visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 20, scale: 0.97 }}
+          transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            padding: isDocked ? '8px 24px' : '8px 14px',
+            background: isDocked || isBlurred ? 'transparent' : (isGlass ? liquidGlass.backgroundColor : activeSurface.bg),
+            border: isDocked || isBlurred ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border),
+            color: isBlurred ? '#ffffff' : activeSurface.text,
+            borderRadius: isDocked || isBlurred ? 0 : taskbarRadius,
+            fontFamily: activeFont.family,
+            ...(isDocked || isBlurred ? {
+              backdropFilter: 'none',
+              WebkitBackdropFilter: 'none',
+              boxShadow: 'none',
+            } : {}),
+            ...(!isDocked && !isBlurred && isGlass ? {
+              backdropFilter: liquidGlass.backdropFilter,
+              WebkitBackdropFilter: liquidGlass.backdropFilter,
+              boxShadow: liquidGlass.boxShadow,
+            } : {}),
+            ...({
+              '--glass-bg': isDocked || isBlurred ? 'transparent' : (isGlass ? 'rgb(0 0 0 / 0.26)' : activeSurface.bg),
+              '--glass-border': isLight ? 'rgba(0,0,0,0.12)' : isGlass ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.12)',
+              '--indicator': isLight ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.9)',
+            } as React.CSSProperties),
+          } as MotionStyle}
         >
-          <svg width="26" height="26" viewBox="0 0 100 100" fill="none">
+          {!isDocked && !isBlurred && <GlassSurfaceSvg data={liquidGlass.svgData} />}
+        {/* App Launcher (2x2 grid icon) */}
+        <DockStaticIcon
+          mouseX={dockMouseX}
+          enabled={!isBlurred && showDockedEffect}
+          title="Applications"
+          isLight={isLight}
+          onClick={() => api?.toggleLaunchpad?.()}
+        >
+          <svg width="26" height="26" style={{ flexShrink: 0 }} viewBox="0 0 100 100" fill="none">
             {/* Top-left blue */}
             <rect x="6" y="6" width="40" height="40" rx="11" fill="#0B5ED7" />
             <rect x="9" y="6" width="37" height="37" rx="10" fill="#0D8BFF" />
@@ -240,7 +299,7 @@ export const Taskbar: React.FC = () => {
             <rect x="54" y="54" width="40" height="40" rx="11" fill="#CBD5E1" />
             <rect x="57" y="54" width="37" height="37" rx="10" fill="#E2E8F0" />
           </svg>
-        </motion.button>
+        </DockStaticIcon>
 
         {/* Divider */}
         {displayApps.length > 0 && <div className="taskbar-divider" />}
@@ -252,6 +311,9 @@ export const Taskbar: React.FC = () => {
               key={exeBase(app.exe) || app.hwnd}
               app={app}
               running={isRunning(app)}
+              mouseX={dockMouseX}
+              dockEffect={!isBlurred && showDockedEffect}
+              isLight={isLight}
               onClick={() => handleLaunch(app)}
               onPin={() => handlePin(app.exe)}
               onUnpin={() => handleUnpin(app.exe)}
@@ -263,12 +325,12 @@ export const Taskbar: React.FC = () => {
         <div className="taskbar-divider" />
 
         {/* Recycle Bin */}
-        <motion.button
-          className="app-icon-btn"
-          onClick={() => api?.openRecycleBin?.()}
-          whileTap={{ scale: 0.94 }}
+        <DockStaticIcon
+          mouseX={dockMouseX}
+          enabled={!isBlurred && showDockedEffect}
           title="Recycle Bin"
-          style={{ cursor: 'pointer' }}
+          isLight={isLight}
+          onClick={() => api?.openRecycleBin?.()}
         >
           {binIcon ? (
             <img
@@ -285,7 +347,7 @@ export const Taskbar: React.FC = () => {
               <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
             </svg>
           )}
-        </motion.button>
+        </DockStaticIcon>
 
         {/* Wi-Fi + Speaker + Battery → Windows Quick Settings (Win + A) */}
         <button
@@ -295,7 +357,9 @@ export const Taskbar: React.FC = () => {
         >
           {wifiConnected
             ? <Wifi size={14} strokeWidth={2} />
-            : <WifiOff size={14} strokeWidth={2} className="tray-icon-warn" />}
+            : ethernetConnected
+              ? <EthernetPort size={14} strokeWidth={2} />
+              : <WifiOff size={14} strokeWidth={2} className="tray-icon-warn" />}
           {volLevel <= 0 ? <VolumeX size={14} strokeWidth={2} /> : <Volume2 size={14} strokeWidth={2} />}
           <span className="tray-bat-wrap">
             {batInfo.isCharging
@@ -317,7 +381,218 @@ export const Taskbar: React.FC = () => {
           </div>
           <Bell size={14} strokeWidth={2} className="tray-bell" />
         </button>
-      </motion.div>
+        </motion.div>
+      </div>
+    </div>
+  )
+}
+
+const DockStaticIcon: React.FC<{
+  mouseX: MotionValue<number>
+  enabled: boolean
+  title: string
+  isLight: boolean
+  onClick: () => void
+  children: React.ReactNode
+}> = ({ mouseX, enabled, title, isLight, onClick, children }) => {
+  const ref = useRef<HTMLButtonElement>(null)
+  const enabledRef = useRef(enabled)
+  enabledRef.current = enabled
+  const distance = useTransform(mouseX, (val: number) => {
+    if (!enabledRef.current || !Number.isFinite(val)) return 999
+    const bounds = ref.current?.getBoundingClientRect() ?? { x: 0, width: 0 }
+    return val - bounds.x - bounds.width / 2
+  })
+  const sizeTransform = useTransform(distance, [-90, 0, 90], [32, 48, 32])
+  const size = useSpring(sizeTransform, { mass: 0.1, stiffness: 180, damping: 14 })
+  const scaleTransform = useTransform(distance, [-90, 0, 90], [1, 1.5, 1])
+  const iconScale = useSpring(scaleTransform, { mass: 0.1, stiffness: 180, damping: 14 })
+  const [hovered, setHovered] = useState(false)
+
+  return (
+    <div className="app-icon-wrapper" style={enabled ? { height: 36, justifyContent: 'flex-end' } : undefined}>
+      <motion.button
+        ref={ref}
+        className="app-icon-btn"
+        onClick={onClick}
+        onMouseEnter={() => { if (enabled) setHovered(true) }}
+        onMouseLeave={() => setHovered(false)}
+        whileTap={{ scale: 0.94 }}
+        title={enabled ? undefined : title}
+        style={{
+          cursor: 'pointer',
+          position: 'relative',
+          ...(enabled ? { width: size, height: size, transformOrigin: 'bottom center' } : {}),
+        } as MotionStyle}
+      >
+        <AnimatePresence>
+          {enabled && hovered && (
+            <motion.div
+              initial={{ opacity: 0, y: 6, x: '-50%' }}
+              animate={{ opacity: 1, y: 0, x: '-50%' }}
+              exit={{ opacity: 0, y: 2, x: '-50%' }}
+              style={{
+                position: 'absolute',
+                top: -28,
+                left: '50%',
+                padding: '2px 8px',
+                borderRadius: 6,
+                fontSize: 11,
+                fontWeight: 500,
+                whiteSpace: 'nowrap',
+                pointerEvents: 'none',
+                background: isLight ? 'rgba(255,255,255,0.95)' : 'rgba(24,24,30,0.95)',
+                border: isLight ? '1px solid rgba(0,0,0,0.12)' : '1px solid rgba(255,255,255,0.14)',
+                color: isLight ? '#111115' : '#ffffff',
+                boxShadow: '0 4px 12px rgba(0,0,0,0.28)',
+              } as MotionStyle}
+            >
+              {title}
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <motion.span
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: 32,
+            height: 32,
+            flexShrink: 0,
+            scale: enabled ? iconScale : 1,
+            transformOrigin: 'bottom center',
+          }}
+        >
+          {children}
+        </motion.span>
+      </motion.button>
+    </div>
+  )
+}
+
+const DockedWaveBackdrop: React.FC<{
+  mouseX: MotionValue<number>
+  enabled: boolean
+  height: number
+  ear: number
+  radius: number
+  fill: string
+  stroke: string
+}> = ({ mouseX, enabled, height, ear, radius, fill, stroke }) => {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const pathRef = useRef<SVGPathElement>(null)
+  const [boxW, setBoxW] = useState(440)
+
+  const ampTarget = useMotionValue(0)
+  const cxTarget = useMotionValue(220)
+  const ampSpring = useSpring(ampTarget, { mass: 0.12, stiffness: 210, damping: 18 })
+  const cxSpring = useSpring(cxTarget, { mass: 0.1, stiffness: 260, damping: 22 })
+
+  const bulgeMax = 12
+  const svgH = height + bulgeMax
+
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      const w = Math.round(el.getBoundingClientRect().width)
+      if (w > 0) setBoxW(w)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  useEffect(() => {
+    const w = boxW
+    const y0 = bulgeMax
+    const topL = ear + radius
+    const topR = w - ear - radius
+
+    const draw = () => {
+      const p = pathRef.current
+      if (!p) return
+      const amp = ampSpring.get()
+      const cx = cxSpring.get()
+
+      if (amp < 0.15) {
+        p.setAttribute(
+          'd',
+          `M 0,${y0 + height} Q ${ear},${y0 + height} ${ear},${y0 + height - ear} L ${ear},${y0 + radius} Q ${ear},${y0} ${topL},${y0} L ${topR},${y0} Q ${w - ear},${y0} ${w - ear},${y0 + radius} L ${w - ear},${y0 + height - ear} Q ${w - ear},${y0 + height} ${w},${y0 + height} Z`
+        )
+        return
+      }
+
+      const sigma = 46
+      const waveY = (x: number) => {
+        const dx = x - cx
+        return y0 - amp * Math.exp(-(dx * dx) / (2 * sigma * sigma))
+      }
+      const yL = waveY(topL)
+      const yR = waveY(topR)
+
+      const parts: string[] = [
+        `M 0,${y0 + height}`,
+        `Q ${ear},${y0 + height} ${ear},${y0 + height - ear}`,
+        `L ${ear},${yL + radius}`,
+        `Q ${ear},${yL} ${topL},${yL}`,
+      ]
+
+      const segs = 40
+      for (let i = 1; i <= segs; i++) {
+        const x = topL + ((topR - topL) * i) / segs
+        parts.push(`L ${x.toFixed(1)},${waveY(x).toFixed(2)}`)
+      }
+
+      parts.push(
+        `Q ${w - ear},${yR} ${w - ear},${yR + radius}`,
+        `L ${w - ear},${y0 + height - ear}`,
+        `Q ${w - ear},${y0 + height} ${w},${y0 + height}`,
+        'Z'
+      )
+      p.setAttribute('d', parts.join(' '))
+    }
+
+    draw()
+
+    const unsubMouse = mouseX.on('change', (mx) => {
+      if (!enabled || !wrapRef.current || !Number.isFinite(mx)) {
+        ampTarget.set(0)
+        return
+      }
+      const rect = wrapRef.current.getBoundingClientRect()
+      const localX = mx - rect.left
+      if (localX < 0 || localX > w) {
+        ampTarget.set(0)
+        return
+      }
+      cxTarget.set(Math.max(topL, Math.min(topR, localX)))
+      ampTarget.set(bulgeMax)
+    })
+
+    const unsubAmp = ampSpring.on('change', draw)
+    const unsubCx = cxSpring.on('change', draw)
+    return () => {
+      unsubMouse()
+      unsubAmp()
+      unsubCx()
+    }
+  }, [boxW, ear, enabled, height, radius, mouseX, ampSpring, cxSpring, ampTarget, cxTarget])
+
+  return (
+    <div
+      ref={wrapRef}
+      style={{
+        position: 'absolute',
+        left: -ear,
+        right: -ear,
+        bottom: 0,
+        height: svgH,
+        pointerEvents: 'none',
+      }}
+    >
+      <svg width={boxW} height={svgH} viewBox={`0 0 ${boxW} ${svgH}`} style={{ display: 'block' }}>
+        <path ref={pathRef} fill={fill} stroke={stroke} strokeWidth="1" />
+      </svg>
     </div>
   )
 }

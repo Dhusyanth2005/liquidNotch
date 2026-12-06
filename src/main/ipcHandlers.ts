@@ -166,6 +166,7 @@ export function setupIpcHandlers(wm: WindowManager, config: ConfigManager): void
       )
     } catch { /* ignore */ }
     wm.syncIslandPosition()
+    wm.syncTaskbarConfig()
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('config:changed', full)
     }

@@ -717,7 +717,7 @@ export interface AppInfo { pid: number; hwnd: number; title: string; exe: string
 export interface InstalledApp { name: string; appId: string; exe: string; icon: string }
 export interface MediaInfo { title: string; artist: string; album: string; albumArt: string | null; isPlaying: boolean; duration: number; position: number }
 export interface BatteryInfo { percentage: number; isCharging: boolean; timeRemaining: number }
-export interface WifiInfo { connected: boolean; ssid: string; signalStrength: number; enabled: boolean }
+export interface WifiInfo { connected: boolean; ethernetConnected: boolean; ssid: string; signalStrength: number; enabled: boolean }
 export interface BtInfo { enabled: boolean; devices: { name: string; connected: boolean }[] }
 export interface AudioDeviceInfo { id: string; name: string; isDefault: boolean; peak: number; isPlaying: boolean }
 
@@ -2002,11 +2002,18 @@ $raw=netsh wlan show interfaces 2>$null
 $ssid=($raw|Select-String '^\\s+SSID\\s*:\\s*(.+)$'|Select-Object -First 1)
 $connected=($raw|Select-String 'State\\s*:\\s*connected'|Measure-Object).Count -gt 0
 $ssidVal=if($ssid){$ssid.Matches[0].Groups[1].Value.Trim()}else{''}
-Write-Output "$ssidVal|$connected|$enabled"
+$eth=([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
+    $_.OperationalStatus -eq 'Up' -and
+    [string]$_.NetworkInterfaceType -like '*Ethernet*' -and
+    $_.Description -notmatch 'Virtual|VMware|VirtualBox|Hyper-V|WSL|Loopback|Bluetooth|TAP|TUN|VPN|WireGuard|Tailscale|ZeroTier|vEthernet' -and
+    $_.GetIPProperties().GatewayAddresses.Count -gt 0
+} | Measure-Object).Count -gt 0
+Write-Output "$ssidVal|$connected|$enabled|$eth"
 `, 5000)
-    const [ssid, conn, en] = out.split('|')
+    const [ssid, conn, en, eth] = out.split('|')
     return {
       connected: conn?.trim() === 'True',
+      ethernetConnected: eth?.trim() === 'True',
       ssid: ssid?.trim() ?? '',
       signalStrength: 75,
       enabled: en?.trim() !== 'False'

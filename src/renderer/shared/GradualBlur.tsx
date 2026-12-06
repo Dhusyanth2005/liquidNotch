@@ -25,11 +25,11 @@ const toLength = (value: string | number) => (typeof value === 'number' ? `${val
 const toTime = (value: string | number) => (typeof value === 'number' ? `${value}s` : value)
 
 const findScroller = (
-  container: string | HTMLElement | React.RefObject<HTMLElement | null> | undefined,
+  container: string | Element | React.RefObject<Element | null> | undefined,
   root: HTMLElement,
   target: 'parent' | 'page',
   vertical: boolean
-): HTMLElement | Window | null => {
+): Element | Window | null => {
   if (container) {
     if (typeof container === 'string') return document.querySelector(container)
     return 'current' in container ? container.current : container
@@ -42,7 +42,7 @@ const findScroller = (
     return /(auto|scroll|overlay)/.test(vertical ? style.overflowY : style.overflowX)
   }
   const sibling = Array.from(parent.children).find((child) => child !== root && scrolls(child))
-  return (sibling as HTMLElement | undefined) || (scrolls(parent) ? parent : null)
+  return sibling || (scrolls(parent) ? parent : null)
 }
 
 export interface GradualBlurProps {
@@ -58,7 +58,7 @@ export interface GradualBlurProps {
   saturation?: number
   tint?: string
   autoHide?: boolean
-  container?: string | HTMLElement | React.RefObject<HTMLElement | null>
+  container?: string | Element | React.RefObject<Element | null>
   hoverIntensity?: number
   duration?: number | string
   easing?: string
