@@ -68,16 +68,16 @@ app.whenReady().then(async () => {
         : { openAtLogin, path: process.execPath, args: [app.getAppPath()] }
     )
   } catch { /* ignore */ }
+  // Hide the native Windows taskbar & native toast popups immediately before creating windows
+  native.hideWindowsTaskbar()
+  native.setWindowsToastsEnabled(false)
+
   windowManager = new WindowManager(configManager)
 
   await windowManager.createAllWindows()
   setupIpcHandlers(windowManager, configManager)
   initUpdater()
   tray = setupTray(windowManager)
-
-  // Hide the native Windows taskbar & native toast popups so only LiquidNotch shows them
-  native.hideWindowsTaskbar()
-  native.setWindowsToastsEnabled(false)
 
   // Persistent event-style guard: wakes every 250ms in-memory with zero new process spawns
   stopTaskbarGuard = native.startTaskbarGuard()

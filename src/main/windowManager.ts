@@ -81,10 +81,11 @@ export class WindowManager {
       }
     })
 
-    win.setIgnoreMouseEvents(false)
+    win.setIgnoreMouseEvents(true)
+    win.setOpacity(0)
+    win.showInactive()
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true)
-    win.setAlwaysOnTop(true, 'screen-saver')
 
     win.removeMenu()
 
@@ -144,8 +145,10 @@ export class WindowManager {
             this._taskbarHideTimeout = null
           }
           win.setIgnoreMouseEvents(false)
-          win.setPosition(xPos, yShown, false)
-          win.showInactive()
+          if (!win.isVisible()) win.showInactive()
+          win.setOpacity(1)
+          win.setAlwaysOnTop(true, 'screen-saver')
+          win.moveTop()
           win.webContents.send('taskbar:visibility', true)
         }
       } else {
@@ -159,12 +162,12 @@ export class WindowManager {
           win.webContents.send('taskbar:visibility', false)
           this._taskbarHideTimeout = setTimeout(() => {
             if (!this._taskbarVisible && !win.isDestroyed()) {
-              win.hide()
+              win.setOpacity(0)
             }
           }, 150)
         }
       }
-    }, 16) // ~60 fps poll
+    }, 32)
   }
 
   async createIslandWindow(): Promise<BrowserWindow> {
@@ -443,7 +446,7 @@ export class WindowManager {
       this._taskbarVisible = false
       taskbar.setIgnoreMouseEvents(true)
       taskbar.webContents.send('taskbar:visibility', false)
-      taskbar.hide()
+      taskbar.setOpacity(0)
     }
     this._launchpadVisible = true
     win.setIgnoreMouseEvents(false)

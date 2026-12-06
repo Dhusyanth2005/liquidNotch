@@ -182,10 +182,22 @@ export function useGlassSurface({
     const el = ref.current
     if (!el) return
 
+    let timer: number | null = null
+    let hasMeasured = false
+
     const update = (w: number, h: number) => {
       const nw = Math.max(2, Math.round(w))
       const nh = Math.max(2, Math.round(h))
-      setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }))
+      if (!hasMeasured) {
+        hasMeasured = true
+        setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }))
+        return
+      }
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = null
+        setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }))
+      }, 70)
     }
 
     const rect = el.getBoundingClientRect()
@@ -197,7 +209,10 @@ export function useGlassSurface({
       update(box?.inlineSize ?? entry.contentRect.width, box?.blockSize ?? entry.contentRect.height)
     })
     ro.observe(el)
-    return () => ro.disconnect()
+    return () => {
+      ro.disconnect()
+      if (timer !== null) window.clearTimeout(timer)
+    }
   }, [enabled])
 
   if (!enabled) {

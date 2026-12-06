@@ -92,7 +92,7 @@ const tabs: { id: Tab; label: string }[] = [
   { id: 'about', label: 'About' },
 ]
 
-const APP_VERSION = '0.1.2'
+const APP_VERSION = '0.1.3'
 
 type UpdateStatusState = {
   status: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'

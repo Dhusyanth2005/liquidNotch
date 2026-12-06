@@ -943,15 +943,13 @@ export const Island: React.FC = () => {
         </AnimatePresence>
 
         {/* ── Collapsed pill content ── */}
-        <AnimatePresence>
-          {!expanded && !activeReminder && (
-            <motion.div
-              key="pill-inner"
-              className="pill-content"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1, transition: { delay: 0.08, duration: 0.15 } }}
-              exit={{ opacity: 0, transition: { duration: 0.08 } }}
-            >
+        {!expanded && !activeReminder && (
+          <motion.div
+            key="pill-inner"
+            className="pill-content"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: { delay: 0.06, duration: 0.14 } }}
+          >
               {liveNotif ? (
                 <div className="pill-media" onClick={() => { setTab('notifications'); setUnreadNotif(false); doExpand() }}>
                   <div className="pill-art-placeholder" style={{ background: 'rgba(255, 255, 255, 0.14)', color: '#ffffff' }}>
@@ -994,8 +992,7 @@ export const Island: React.FC = () => {
                 </div>
               )}
             </motion.div>
-          )}
-        </AnimatePresence>
+        )}
 
         {/* ── Expanded panel content ── */}
         <AnimatePresence>
