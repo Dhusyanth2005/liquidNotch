@@ -48,7 +48,7 @@
     "productName": "LiquidNotch",
     "win": {
       "target": "nsis",
-      "icon": "resources/icons/icon.png"
+      "icon": "resources/icons/icon.ico"
     },
     "publish": [
       {
