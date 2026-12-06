@@ -52,7 +52,17 @@ process.on('uncaughtException', (err) => {
   process.exit(1)
 })
 
+const gotTheLock = app.requestSingleInstanceLock()
+if (!gotTheLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    void windowManager?.createSettingsWindow()
+  })
+}
+
 app.whenReady().then(async () => {
+  if (!gotTheLock) return
   electronApp.setAppUserModelId('com.liquidnotch.app')
 
   app.on('browser-window-created', (_, window) => {
