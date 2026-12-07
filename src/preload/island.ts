@@ -81,5 +81,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const fn = (_e: any, s: any) => cb(s)
     ipcRenderer.on('focus:sync', fn)
     return () => ipcRenderer.removeListener('focus:sync', fn)
+  },
+  onCursorOutside: (cb: () => void) => {
+    const fn = () => cb()
+    ipcRenderer.on('island:cursor-outside', fn)
+    return () => ipcRenderer.removeListener('island:cursor-outside', fn)
   }
 })

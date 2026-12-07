@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 export type GlassSurfaceOptions = {
   enabled?: boolean
@@ -22,6 +22,7 @@ export type GlassSurfaceOptions = {
   refraction?: boolean
   clipPath2d?: string
   edgeInsetX?: number
+  animating?: boolean
 }
 
 export type GlassSurfaceProps = GlassSurfaceOptions & {
@@ -81,6 +82,7 @@ function buildDisplacementMapUrl(params: {
   maskId: string
   clipPath2d?: string
   edgeInsetX?: number
+  animating?: boolean
 }) {
   const {
     width,
@@ -161,6 +163,7 @@ export function useGlassSurface({
   refraction = true,
   clipPath2d,
   edgeInsetX = 0,
+  animating = false,
 }: GlassSurfaceOptions) {
   const uniqueId = useId().replace(/:/g, '-')
   const filterId = `glass-filter-${uniqueId}`
@@ -178,7 +181,7 @@ export function useGlassSurface({
   }, [filterId])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || animating) return
     const el = ref.current
     if (!el) return
 
@@ -197,7 +200,7 @@ export function useGlassSurface({
       timer = window.setTimeout(() => {
         timer = null
         setSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }))
-      }, 70)
+      }, 150)
     }
 
     const rect = el.getBoundingClientRect()
@@ -213,7 +216,45 @@ export function useGlassSurface({
       ro.disconnect()
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [enabled])
+  }, [enabled, animating])
+
+  const refractive = enabled && svgSupported && refraction && !animating
+  const mixBlendStr = String(mixBlendMode)
+  const mapUrl = useMemo(() => {
+    if (!refractive) return ''
+    return buildDisplacementMapUrl({
+      width: size.w,
+      height: size.h,
+      borderRadius,
+      borderWidth,
+      brightness,
+      opacity,
+      blur,
+      mixBlendMode: mixBlendStr,
+      redGradId,
+      blueGradId,
+      softId,
+      maskId,
+      clipPath2d,
+      edgeInsetX,
+    })
+  }, [
+    refractive,
+    size.w,
+    size.h,
+    borderRadius,
+    borderWidth,
+    brightness,
+    opacity,
+    blur,
+    mixBlendStr,
+    redGradId,
+    blueGradId,
+    softId,
+    maskId,
+    clipPath2d,
+    edgeInsetX,
+  ])
 
   if (!enabled) {
     return {
@@ -224,26 +265,6 @@ export function useGlassSurface({
       boxShadow: undefined,
     }
   }
-
-  const refractive = svgSupported && refraction
-  const mapUrl = refractive
-    ? buildDisplacementMapUrl({
-        width: size.w,
-        height: size.h,
-        borderRadius,
-        borderWidth,
-        brightness,
-        opacity,
-        blur,
-        mixBlendMode: String(mixBlendMode),
-        redGradId,
-        blueGradId,
-        softId,
-        maskId,
-        clipPath2d,
-        edgeInsetX,
-      })
-    : ''
 
   const backdropFilter = refractive
     ? `url(#${filterId}) saturate(${saturation})`

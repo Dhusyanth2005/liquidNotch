@@ -297,6 +297,8 @@ export class WindowManager {
 
     const HIDE_DEBOUNCE = 240
     let outsideSince = 0
+    let expandedOutsideSince = 0
+    let lastCollapseSentAt = 0
 
     this._islandAutoHideTimer = setInterval(() => {
       if (win.isDestroyed()) {
@@ -336,7 +338,20 @@ export class WindowManager {
         // Only capture mouse events when cursor is actually over the notch/top trigger;
         // otherwise pass clicks through the transparent 520x276 canvas!
         win.setIgnoreMouseEvents(!(inHitbox || atTopEdge))
+
+        // Fallback if a fast cursor exit misses DOM onMouseLeave before click-through engages
+        if (this._islandH > 50 && !(inHitbox || atTopEdge)) {
+          const now = Date.now()
+          if (expandedOutsideSince === 0) expandedOutsideSince = now
+          else if (now - expandedOutsideSince >= 360 && now - lastCollapseSentAt >= 400) {
+            lastCollapseSentAt = now
+            win.webContents.send('island:cursor-outside')
+          }
+        } else {
+          expandedOutsideSince = 0
+        }
       } else {
+        expandedOutsideSince = 0
         if (outsideSince === 0) outsideSince = Date.now()
         if (this._islandVisible && Date.now() - outsideSince >= HIDE_DEBOUNCE) {
           this._islandVisible = false

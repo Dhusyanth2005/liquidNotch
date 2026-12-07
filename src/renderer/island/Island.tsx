@@ -3,7 +3,7 @@ import '@fontsource/inter/400.css'
 import '@fontsource/inter/500.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, type MotionStyle } from 'framer-motion'
 import { useAppConfig } from '../shared/useConfig'
 import { FONT_OPTIONS, SURFACE_OPTIONS, type ProgressStyleId } from '../../shared/configSchema'
 import { useGlassSurface, GlassSurfaceSvg } from '../shared/GlassSurface'
@@ -242,11 +242,29 @@ export const Island: React.FC = () => {
     return `M 0,0 Q ${ear},0 ${ear},${ear} L ${ear},${h - cr} Q ${ear},${h} ${ear + cr},${h} L ${w - ear - cr},${h} Q ${w - ear},${h} ${w - ear},${h - cr} L ${w - ear},${ear} Q ${w - ear},0 ${w},0 Z`
   }
   const buildNotchClip = (w: number, h: number, ear: number, r: number) => `path('${buildNotchPath(w, h, ear, r)}')`
+  const [glassAnimating, setGlassAnimating] = useState(false)
+  const glassAnimTimerRef = useRef<number | null>(null)
+  const prevGlassTargetRef = useRef<{ w: number; h: number } | null>(null)
+  useEffect(() => {
+    const prev = prevGlassTargetRef.current
+    prevGlassTargetRef.current = { w: targetW, h: targetH }
+    if (!isGlass || !prev || (prev.w === targetW && prev.h === targetH)) return
+    setGlassAnimating(true)
+    if (glassAnimTimerRef.current !== null) window.clearTimeout(glassAnimTimerRef.current)
+    glassAnimTimerRef.current = window.setTimeout(() => {
+      glassAnimTimerRef.current = null
+      setGlassAnimating(false)
+    }, targetH > 80 ? 360 : 250)
+  }, [isGlass, targetW, targetH])
+  useEffect(() => () => {
+    if (glassAnimTimerRef.current !== null) window.clearTimeout(glassAnimTimerRef.current)
+  }, [])
   const liquidGlass   = useGlassSurface({
     enabled: isGlass,
     borderRadius: currentRadius,
     clipPath2d: isNotchMode ? buildNotchPath(targetW, targetH, notchEar, currentRadius) : undefined,
     edgeInsetX: notchEar,
+    animating: glassAnimating,
   })
   const autoExtracted = media?.albumArt ? artColor : (isLight ? '#111115' : '#ffffff')
   const accent        = config.appearance.autoAccent ? autoExtracted : config.appearance.accentColor
@@ -292,6 +310,28 @@ export const Island: React.FC = () => {
     if (camActive || openAudioMenu || isTypingText) return
     leaveTimer.current = setTimeout(() => { doCollapse() }, 320)
   }, [doCollapse, camActive, openAudioMenu])
+
+  useEffect(() => {
+    if (!api) return
+    const offCursorOutside = api.onCursorOutside?.(() => {
+      if (!expandedRef.current) return
+      const active = document.activeElement as HTMLInputElement | null
+      const isTypingText = active?.tagName === 'TEXTAREA' || (active?.tagName === 'INPUT' && active.type !== 'range' && active.type !== 'checkbox' && active.type !== 'radio')
+      if (camActive || openAudioMenu || isTypingText) return
+      doCollapse()
+    })
+    const onWindowBlur = () => {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+        active.blur()
+      }
+    }
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      offCursorOutside?.()
+      window.removeEventListener('blur', onWindowBlur)
+    }
+  }, [api, camActive, openAudioMenu, doCollapse])
 
   const addPathsToShelf = useCallback((paths: string[]) => {
     const clean = paths.filter(Boolean)
@@ -816,10 +856,21 @@ export const Island: React.FC = () => {
             liquidGlass.ref.current.style.clipPath = buildNotchClip(w, h, notchEar, currentRadius)
           }
         }}
-        transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
+        onAnimationComplete={() => {
+          if (glassAnimTimerRef.current !== null) {
+            window.clearTimeout(glassAnimTimerRef.current)
+            glassAnimTimerRef.current = null
+          }
+          setGlassAnimating(false)
+        }}
+        transition={expanded
+          ? { type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }
+          : { type: 'spring', stiffness: 540, damping: 36, mass: 0.62 }
+        }
         style={{
           originX: '50%',
           originY: 0,
+          '--notch-ear': `${notchEar}px`,
           paddingLeft: notchEar,
           paddingRight: notchEar,
           background: isGlass ? liquidGlass.backgroundColor : activeSurface.bg,
@@ -832,10 +883,9 @@ export const Island: React.FC = () => {
           ...(isGlass ? {
             backdropFilter: liquidGlass.backdropFilter,
             WebkitBackdropFilter: liquidGlass.backdropFilter,
-            ...(isNotchMode ? {} : { clipPath: `inset(0 round ${currentRadius}px)` }),
             boxShadow: isNotchMode ? 'none' : liquidGlass.boxShadow,
           } : {}),
-        }}
+        } as MotionStyle}
       >
         <GlassSurfaceSvg data={liquidGlass.svgData} />
         {isNotchMode && (
@@ -1004,7 +1054,7 @@ export const Island: React.FC = () => {
               className="panel-inner"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1, transition: { delay: 0.08, duration: 0.16 } }}
-              exit={{ opacity: 0, transition: { duration: 0.08 } }}
+              exit={{ opacity: 0, transition: { duration: 0.045 } }}
             >
               {/* Centered top icon tab bar */}
               <div className="panel-tabbar">

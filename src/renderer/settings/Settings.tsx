@@ -43,7 +43,6 @@ import {
 } from 'lucide-react'
 import previewCover from './preview-cover.jpg'
 import GradualBlur from '../shared/GradualBlur'
-import { useGlassSurface, GlassSurfaceSvg } from '../shared/GlassSurface'
 import { useAppConfig } from '../shared/useConfig'
 import {
   ACCENT_PRESETS,
@@ -171,11 +170,6 @@ export const Settings: React.FC = () => {
   const activeSurface = SURFACE_OPTIONS.find((s) => s.id === surface) ?? SURFACE_OPTIONS[0]
   const isLight = surface === 'white'
   const isGlass = surface === 'glass'
-  const liquidGlass = useGlassSurface({ enabled: isGlass, borderRadius: 14 })
-  const taskbarPreviewGlass = useGlassSurface({
-    enabled: isGlass && tab === 'taskbar',
-    borderRadius: 22,
-  })
 
   const visibleTabs = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -186,19 +180,17 @@ export const Settings: React.FC = () => {
 
   return (
     <div
-      ref={liquidGlass.ref}
       style={{
         ...styles.root,
         position: 'relative',
-        background: isGlass ? liquidGlass.backgroundColor : activeSurface.bg,
-        border: isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border,
+        background: isGlass
+          ? 'linear-gradient(155deg, rgba(26, 28, 38, 0.88) 0%, rgba(14, 15, 22, 0.92) 100%)'
+          : activeSurface.bg,
+        border: isGlass ? '1px solid rgba(255, 255, 255, 0.18)' : activeSurface.border,
         color: activeSurface.text,
         fontFamily: activeFont.family,
         ...(isGlass ? {
-          backdropFilter: liquidGlass.backdropFilter,
-          WebkitBackdropFilter: liquidGlass.backdropFilter,
-          clipPath: 'inset(0 round 14px)',
-          boxShadow: liquidGlass.boxShadow,
+          boxShadow: 'inset 0 1px 0 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 0 rgba(255, 255, 255, 0.06), 0 16px 40px rgba(0, 0, 0, 0.35)',
         } : {}),
         ...({
           '--ln-text': activeSurface.text,
@@ -216,7 +208,6 @@ export const Settings: React.FC = () => {
         } as React.CSSProperties),
       }}
     >
-      <GlassSurfaceSvg data={liquidGlass.svgData} />
       {/* Title bar (drag region) */}
       <header style={styles.titlebar}>
         <div style={styles.brand}>
@@ -347,7 +338,6 @@ export const Settings: React.FC = () => {
                   )}
                   {/* Exact LiquidNotch Taskbar pill / docked notch / blurred edge */}
                   <div
-                    ref={!isDocked && !isBlurred ? taskbarPreviewGlass.ref : undefined}
                     onMouseMove={(e) => {
                       if ((taskbarMode === 'floating' || taskbarMode === 'docked') && showDockedEffect) {
                         dockMouseX.set(e.clientX)
@@ -359,19 +349,17 @@ export const Settings: React.FC = () => {
                       position: 'relative',
                       zIndex: 1,
                       width: '100%',
-                      background: isDocked || isBlurred ? 'transparent' : (isGlass ? taskbarPreviewGlass.backgroundColor : activeSurface.bg),
+                      background: isDocked || isBlurred ? 'transparent' : (isGlass ? 'rgba(0, 0, 0, 0.34)' : activeSurface.bg),
                       border: isDocked || isBlurred ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : `1px solid ${activeSurface.border}`),
                       borderRadius: isDocked || isBlurred ? 0 : 22,
-                      backdropFilter: isDocked || isBlurred ? 'none' : (isGlass ? taskbarPreviewGlass.backdropFilter : 'blur(28px) saturate(140%)'),
-                      WebkitBackdropFilter: isDocked || isBlurred ? 'none' : (isGlass ? taskbarPreviewGlass.backdropFilter : 'blur(28px) saturate(140%)'),
-                      clipPath: !isDocked && !isBlurred && isGlass ? 'inset(0 round 22px)' : undefined,
+                      backdropFilter: isDocked || isBlurred ? 'none' : 'blur(12px) saturate(140%)',
+                      WebkitBackdropFilter: isDocked || isBlurred ? 'none' : 'blur(12px) saturate(140%)',
                       padding: isDocked ? `8px ${tbEar + 14}px` : '8px 14px',
                       boxShadow: isDocked || isBlurred ? 'none' : (isGlass ? 'inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 30px rgba(0,0,0,0.3)' : '0 10px 30px rgba(0,0,0,0.4)'),
                       fontFamily: activeFont.family,
                       color: tbText,
                     }}
                   >
-                    {!isDocked && !isBlurred && <GlassSurfaceSvg data={taskbarPreviewGlass.svgData} />}
                     {/* App Launcher (2x2 grid icon) */}
                     <DockIcon
                       mouseX={dockMouseX}
@@ -1544,8 +1532,6 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     height: '100vh',
     background: 'rgba(0,0,0,0.78)',
-    backdropFilter: 'blur(28px) saturate(140%)',
-    WebkitBackdropFilter: 'blur(28px) saturate(140%)',
     border: '1px solid rgba(255,255,255,0.1)',
     borderRadius: 14,
     overflow: 'hidden',

@@ -136,10 +136,13 @@ html, body, #root {
 
 /* ─── Collapsed Pill ──────────────────────────────────────────────────────── */
 .island-pill {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 0 10px; cursor: pointer; flex-shrink: 0; position: relative;
+  display: block; cursor: pointer; flex-shrink: 0; position: relative;
 }
-.pill-content { position: relative; z-index: 1; display: flex; align-items: center; width: 100%; height: 100%; padding: 0 10px; }
+.pill-content {
+  position: absolute; top: 0; bottom: 0;
+  left: var(--notch-ear, 0px); right: var(--notch-ear, 0px);
+  z-index: 1; display: flex; align-items: center; padding: 0 10px;
+}
 .pill-idle { display: flex; align-items: center; gap: 7px; padding: 0 4px; }
 .pill-dot  { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.3); flex-shrink: 0; }
 .pill-label { color: rgba(255,255,255,0.5); font-size: 12px; font-weight: 500; }
@@ -163,8 +166,12 @@ html, body, #root {
 @keyframes eq-bounce { from { height: 3px; } to { height: 14px; } }
 
 /* ─── Expanded Panel ──────────────────────────────────────────────────────── */
-.island-panel { display: flex; flex-direction: column; cursor: default; position: relative; }
-.panel-inner  { position: relative; z-index: 1; display: flex; flex-direction: column; width: 100%; height: 100%; overflow: hidden; }
+.island-panel { display: block; cursor: default; position: relative; }
+.panel-inner  {
+  position: absolute; top: 0; bottom: 0;
+  left: var(--notch-ear, 0px); right: var(--notch-ear, 0px);
+  z-index: 1; display: flex; flex-direction: column; overflow: hidden;
+}
 
 /* Centered Top Tab Bar */
 .panel-tabbar {
