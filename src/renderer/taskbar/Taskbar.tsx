@@ -187,8 +187,15 @@ export const Taskbar: React.FC = () => {
     })
     api.onVisibilityChange?.((v: boolean) => {
       setVisible(v)
+      if (!v) dockMouseX.set(Infinity)
     })
-  }, [api])
+    const offCursorOutside = api.onCursorOutside?.(() => {
+      dockMouseX.set(Infinity)
+    })
+    return () => {
+      offCursorOutside?.()
+    }
+  }, [api, dockMouseX])
 
   // ── Pin / Unpin ────────────────────────────────────────────────────────
   const handlePin = useCallback(async (exe: string) => {
@@ -299,7 +306,7 @@ export const Taskbar: React.FC = () => {
               '--glass-border': isLight ? 'rgba(0,0,0,0.12)' : isGlass ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.12)',
               '--indicator': isLight ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.9)',
             } as React.CSSProperties),
-          } as MotionStyle}
+          } as React.CSSProperties}
         >
           {!isDocked && !isBlurred && <GlassSurfaceSvg data={liquidGlass.svgData} />}
         {/* App Launcher (2x2 grid icon) */}
@@ -434,6 +441,12 @@ const DockStaticIcon: React.FC<{
   const iconScale = useSpring(scaleTransform, { mass: 0.1, stiffness: 180, damping: 14 })
   const [hovered, setHovered] = useState(false)
 
+  useEffect(() => {
+    return mouseX.on('change', (v) => {
+      if (!Number.isFinite(v)) setHovered(false)
+    })
+  }, [mouseX])
+
   return (
     <div className="app-icon-wrapper" style={enabled ? { height: 36, justifyContent: 'flex-end' } : undefined}>
       <motion.button
@@ -506,7 +519,6 @@ const DockedWaveBackdrop: React.FC<{
   stroke: string
 }> = ({ mouseX, enabled, isGlass = false, height, ear, radius, fill, stroke }) => {
   const wrapRef = useRef<HTMLDivElement>(null)
-  const glassLayerRef = useRef<HTMLDivElement>(null)
   const pathRef = useRef<SVGPathElement>(null)
   const glowPathRef = useRef<SVGPathElement>(null)
   const [boxW, setBoxW] = useState(440)
@@ -564,7 +576,7 @@ const DockedWaveBackdrop: React.FC<{
         const dRest = `M 0,${y0 + height} Q ${ear},${y0 + height} ${ear},${y0 + height - ear} L ${ear},${y0 + radius} Q ${ear},${y0} ${topL},${y0} L ${topR},${y0} Q ${w - ear},${y0} ${w - ear},${y0 + radius} L ${w - ear},${y0 + height - ear} Q ${w - ear},${y0 + height} ${w},${y0 + height} Z`
         p.setAttribute('d', dRest)
         glowPathRef.current?.setAttribute('d', dRest)
-        if (glassLayerRef.current) glassLayerRef.current.style.clipPath = `path('${dRest}')`
+        if (dockedGlass.ref.current) dockedGlass.ref.current.style.clipPath = `path('${dRest}')`
         return
       }
 
@@ -598,7 +610,7 @@ const DockedWaveBackdrop: React.FC<{
       const dWave = parts.join(' ')
       p.setAttribute('d', dWave)
       glowPathRef.current?.setAttribute('d', dWave)
-      if (glassLayerRef.current) glassLayerRef.current.style.clipPath = `path('${dWave}')`
+      if (dockedGlass.ref.current) dockedGlass.ref.current.style.clipPath = `path('${dWave}')`
     }
 
     draw()
@@ -641,10 +653,7 @@ const DockedWaveBackdrop: React.FC<{
     >
       {isGlass && (
         <div
-          ref={(node) => {
-            glassLayerRef.current = node
-            ;(dockedGlass.ref as React.MutableRefObject<HTMLDivElement | null>).current = node
-          }}
+          ref={dockedGlass.ref}
           style={{
             position: 'absolute',
             inset: 0,

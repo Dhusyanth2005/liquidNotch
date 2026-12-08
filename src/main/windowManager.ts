@@ -23,11 +23,11 @@ export class WindowManager {
     focus: null
   }
 
-  private _taskbarAutoHideTimer: ReturnType<typeof setInterval> | null = null
+  private _taskbarAutoHideTimer: ReturnType<typeof setTimeout> | null = null
   private _taskbarHideTimeout: ReturnType<typeof setTimeout> | null = null
   private _taskbarVisible = false
   private _taskbarHeight = 64
-  private _islandAutoHideTimer: ReturnType<typeof setInterval> | null = null
+  private _islandAutoHideTimer: ReturnType<typeof setTimeout> | null = null
   private _stopFgWatch: (() => void) | null = null
   private _onDesktop = true
   private _islandVisible = true
@@ -42,7 +42,6 @@ export class WindowManager {
     await Promise.all([
       this.createTaskbarWindow(),
       this.createIslandWindow(),
-      this.createLaunchpadWindow(),
     ])
   }
 
@@ -147,16 +146,17 @@ export class WindowManager {
     _yShown: number,
     _yHidden: number
   ): void {
-    if (this._taskbarAutoHideTimer) clearInterval(this._taskbarAutoHideTimer)
+    if (this._taskbarAutoHideTimer) clearTimeout(this._taskbarAutoHideTimer)
 
     // Tight vertical tolerance & short debounce so hide feels instant
     const TOP_TOLERANCE = 8    // px above the bar top edge
     const HIDE_DEBOUNCE = 80   // ms cursor must be outside before hiding
     let outsideSince = 0       // timestamp when cursor first left bar zone
+    let wasOverBar = false
 
-    this._taskbarAutoHideTimer = setInterval(() => {
+    const tick = () => {
       if (win.isDestroyed()) {
-        clearInterval(this._taskbarAutoHideTimer!)
+        this._taskbarAutoHideTimer = null
         return
       }
 
@@ -177,6 +177,11 @@ export class WindowManager {
         cy >= pillTop - TOP_TOLERANCE &&
         cx >= pillLeft && cx <= pillRight
 
+      if (wasOverBar && !overShownBar) {
+        win.webContents.send('taskbar:cursor-outside')
+      }
+      wasOverBar = overShownBar
+
       if (!autohide) {
         outsideSince = 0
         if (!this._taskbarVisible) {
@@ -186,6 +191,7 @@ export class WindowManager {
           win.webContents.send('taskbar:visibility', true)
         }
         win.setIgnoreMouseEvents(!overShownBar)
+        this._taskbarAutoHideTimer = setTimeout(tick, overShownBar || atBottomEdge ? 16 : 45)
         return
       }
 
@@ -224,7 +230,9 @@ export class WindowManager {
           }, 230)
         }
       }
-    }, 16)
+      this._taskbarAutoHideTimer = setTimeout(tick, (this._taskbarVisible || atBottomEdge || overShownBar) ? 16 : 45)
+    }
+    this._taskbarAutoHideTimer = setTimeout(tick, 45)
   }
 
   async createIslandWindow(): Promise<BrowserWindow> {
@@ -280,7 +288,7 @@ export class WindowManager {
     this._startIslandAutoHide(win)
 
     win.on('closed', () => {
-      if (this._islandAutoHideTimer) { clearInterval(this._islandAutoHideTimer); this._islandAutoHideTimer = null }
+      if (this._islandAutoHideTimer) { clearTimeout(this._islandAutoHideTimer); this._islandAutoHideTimer = null }
       if (this._stopFgWatch) { this._stopFgWatch(); this._stopFgWatch = null }
     })
 
@@ -288,7 +296,7 @@ export class WindowManager {
   }
 
   private _startIslandAutoHide(win: BrowserWindow): void {
-    if (this._islandAutoHideTimer) clearInterval(this._islandAutoHideTimer)
+    if (this._islandAutoHideTimer) clearTimeout(this._islandAutoHideTimer)
     if (this._stopFgWatch) this._stopFgWatch()
 
     this._stopFgWatch = native.watchForegroundDesktop((onDesktop) => {
@@ -300,9 +308,9 @@ export class WindowManager {
     let expandedOutsideSince = 0
     let lastCollapseSentAt = 0
 
-    this._islandAutoHideTimer = setInterval(() => {
+    const tick = () => {
       if (win.isDestroyed()) {
-        clearInterval(this._islandAutoHideTimer!)
+        this._islandAutoHideTimer = null
         return
       }
 
@@ -360,7 +368,10 @@ export class WindowManager {
           win.setIgnoreMouseEvents(true)
         }
       }
-    }, 16)
+      const active = this._islandVisible || this._islandH > 50 || atTopEdge || inHitbox
+      this._islandAutoHideTimer = setTimeout(tick, active ? 16 : 45)
+    }
+    this._islandAutoHideTimer = setTimeout(tick, 45)
   }
 
   async createControlsWindow(): Promise<BrowserWindow> {
@@ -472,11 +483,7 @@ export class WindowManager {
       }
     })
     win.setAlwaysOnTop(true, 'screen-saver')
-    // Keep the window permanently shown at opacity 0 + mouse passthrough so
-    // Windows DWM never plays show/hide transitions or re-creates the surface.
-    win.setOpacity(0)
     win.setIgnoreMouseEvents(true)
-    win.showInactive()
     win.removeMenu()
 
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -522,6 +529,13 @@ export class WindowManager {
     }
     this._launchpadVisible = true
     win.setIgnoreMouseEvents(false)
+    win.setAlwaysOnTop(true, 'screen-saver')
+    if (!win.isVisible()) {
+      win.setOpacity(0)
+      win.show()
+      await new Promise<void>(resolve => setTimeout(resolve, 20))
+      if (!this._launchpadVisible || win.isDestroyed()) return
+    }
     win.setOpacity(1)
     win.focus()
     win.webContents.send('launchpad:opened')
@@ -531,8 +545,9 @@ export class WindowManager {
     const win = this.windows.launchpad
     if (win && !win.isDestroyed() && this._launchpadVisible) {
       this._launchpadVisible = false
-      win.setOpacity(0)
       win.setIgnoreMouseEvents(true)
+      win.setOpacity(0)
+      win.hide()
       win.webContents.send('launchpad:closed')
     }
   }

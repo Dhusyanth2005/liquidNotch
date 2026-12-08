@@ -78,6 +78,13 @@ export const AppIcon: React.FC<Props> = ({ app, running, mouseX, dockEffect = fa
   dockEffectRef.current = dockEffect
   const fallbackX = useRef(Infinity)
   const mv = mouseX ?? (fallbackX as unknown as MotionValue<number>)
+
+  useEffect(() => {
+    if (!mouseX) return
+    return mouseX.on('change', (v) => {
+      if (!Number.isFinite(v)) setHovered(false)
+    })
+  }, [mouseX])
   const distance = useTransform(mv, (val: number) => {
     if (!dockEffectRef.current || !Number.isFinite(val)) return 999
     const bounds = btnRef.current?.getBoundingClientRect() ?? { x: 0, width: 0 }

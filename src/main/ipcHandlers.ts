@@ -367,12 +367,23 @@ function readCopiedFile(): { type: 'file'; filePath: string; text: string } | nu
   })
   // Watch clipboard (text + screenshots/images) so copied items appear in Notch Clipboard tab
   let lastClipSig = ''
+  let lastRawImgSig = ''
   setInterval(() => {
     const island = wm.get('island')
     if (!island || island.isDestroyed()) return
     const img = clipboard.readImage()
     if (!img.isEmpty()) {
       const sz = img.getSize()
+      const bmp = img.getBitmap()
+      const len = bmp.length
+      let sample = 0
+      const step = Math.max(1, Math.floor(len / 16))
+      for (let i = 0; i < len; i += step) {
+        sample = ((sample << 5) - sample + bmp[i]) | 0
+      }
+      const rawSig = `${sz.width}x${sz.height}:${len}:${sample}`
+      if (rawSig === lastRawImgSig) return
+      lastRawImgSig = rawSig
       const small = sz.width > 640 ? img.resize({ width: 640 }) : img
       const dataUrl = small.toDataURL()
       const sig = `img:${sz.width}x${sz.height}:${dataUrl.slice(0, 80)}:${dataUrl.length}`
@@ -382,6 +393,7 @@ function readCopiedFile(): { type: 'file'; filePath: string; text: string } | nu
       }
       return
     }
+    lastRawImgSig = ''
     const fileItem = readCopiedFile()
     if (fileItem) {
       const sig = `file:${fileItem.filePath}`

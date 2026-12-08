@@ -38,5 +38,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   onVisibilityChange: (cb: (visible: boolean) => void) => {
     ipcRenderer.on('taskbar:visibility', (_e, visible) => cb(visible))
+  },
+  onCursorOutside: (cb: () => void) => {
+    const fn = () => cb()
+    ipcRenderer.on('taskbar:cursor-outside', fn)
+    return () => ipcRenderer.removeListener('taskbar:cursor-outside', fn)
   }
 })
