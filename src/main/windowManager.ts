@@ -483,7 +483,10 @@ export class WindowManager {
       }
     })
     win.setAlwaysOnTop(true, 'screen-saver')
+    win.setOpacity(0)
     win.setIgnoreMouseEvents(true)
+    win.showInactive()
+    win.setPosition(-32000, -32000)
     win.removeMenu()
 
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -506,6 +509,7 @@ export class WindowManager {
   }
 
   async toggleLaunchpad(): Promise<void> {
+    const isNew = !this.windows.launchpad || this.windows.launchpad.isDestroyed()
     const win = await this.createLaunchpadWindow()
     if (this._launchpadVisible) {
       this.closeLaunchpad()
@@ -516,7 +520,15 @@ export class WindowManager {
     if (Date.now() - this._launchpadLastBlurAt < 250) {
       return
     }
-    if (win.webContents.isLoading()) {
+    if (isNew) {
+      await new Promise<void>(resolve => {
+        if (!win.webContents.isLoading()) {
+          setTimeout(resolve, 40)
+        } else {
+          win.webContents.once('did-finish-load', () => setTimeout(resolve, 40))
+        }
+      })
+    } else if (win.webContents.isLoading()) {
       await new Promise<void>(resolve => win.webContents.once('did-finish-load', () => resolve()))
     }
     // Hide taskbar immediately so it doesn't linger on top of Launchpad
@@ -527,15 +539,11 @@ export class WindowManager {
       taskbar.webContents.send('taskbar:visibility', false)
       taskbar.setOpacity(0)
     }
+    const { x, y, width, height } = screen.getPrimaryDisplay().bounds
     this._launchpadVisible = true
-    win.setIgnoreMouseEvents(false)
+    win.setBounds({ x, y, width, height })
     win.setAlwaysOnTop(true, 'screen-saver')
-    if (!win.isVisible()) {
-      win.setOpacity(0)
-      win.show()
-      await new Promise<void>(resolve => setTimeout(resolve, 20))
-      if (!this._launchpadVisible || win.isDestroyed()) return
-    }
+    win.setIgnoreMouseEvents(false)
     win.setOpacity(1)
     win.focus()
     win.webContents.send('launchpad:opened')
@@ -545,9 +553,9 @@ export class WindowManager {
     const win = this.windows.launchpad
     if (win && !win.isDestroyed() && this._launchpadVisible) {
       this._launchpadVisible = false
-      win.setIgnoreMouseEvents(true)
       win.setOpacity(0)
-      win.hide()
+      win.setIgnoreMouseEvents(true)
+      win.setPosition(-32000, -32000)
       win.webContents.send('launchpad:closed')
     }
   }
