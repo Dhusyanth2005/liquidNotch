@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react'
-import { Pin, PinOff, ExternalLink } from 'lucide-react'
+import { Pin, PinOff, ExternalLink, ChevronLeft, ChevronRight } from 'lucide-react'
 
 interface InstalledApp {
   name: string
@@ -14,18 +14,22 @@ interface CtxMenu {
   y: number
 }
 
-const APPS_PER_PAGE = 35 // 7 columns x 5 rows
+const COLS = 7
+const MAX_ROWS = 5
 
 export const Launchpad: React.FC = () => {
   const [apps, setApps] = useState<InstalledApp[]>([])
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
+  const [rowsPerPage, setRowsPerPage] = useState(MAX_ROWS)
   const [pinnedKeys, setPinnedKeys] = useState<string[]>([])
   const [ctx, setCtx] = useState<CtxMenu | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const appsRef = useRef<InstalledApp[]>([])
   const ctxRef = useRef<HTMLDivElement>(null)
+  const gridAreaRef = useRef<HTMLDivElement>(null)
+  const wheelLockRef = useRef(0)
   const api = (window as any).electronAPI
 
   const loadApps = () => {
@@ -77,9 +81,34 @@ export const Launchpad: React.FC = () => {
     return apps.filter(a => a.name.toLowerCase().includes(q))
   }, [apps, query])
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / APPS_PER_PAGE))
+  useEffect(() => {
+    const el = gridAreaRef.current
+    if (!el) return
+    const calcRows = () => {
+      const h = el.clientHeight
+      if (h <= 0) return
+      const shortScreen = window.innerHeight <= 820
+      const rowGap = shortScreen ? 18 : 30
+      const sample = el.querySelector('.lp-app-item') as HTMLElement | null
+      const itemH = sample ? sample.offsetHeight : 120
+      const avail = Math.max(0, h - 16)
+      const next = Math.max(2, Math.min(MAX_ROWS, Math.floor((avail + rowGap) / (itemH + rowGap))))
+      setRowsPerPage(prev => (prev === next ? prev : next))
+    }
+    calcRows()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(calcRows) : null
+    ro?.observe(el)
+    window.addEventListener('resize', calcRows)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', calcRows)
+    }
+  }, [apps.length])
+
+  const appsPerPage = COLS * rowsPerPage
+  const totalPages = Math.max(1, Math.ceil(filtered.length / appsPerPage))
   const safePage = Math.min(page, totalPages - 1)
-  const pageApps = filtered.slice(safePage * APPS_PER_PAGE, (safePage + 1) * APPS_PER_PAGE)
+  const pageApps = filtered.slice(safePage * appsPerPage, (safePage + 1) * appsPerPage)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -99,9 +128,14 @@ export const Launchpad: React.FC = () => {
   const handleWheel = (e: React.WheelEvent) => {
     setCtx(null)
     if (totalPages <= 1) return
-    if (e.deltaY > 30 || e.deltaX > 30) {
+    const now = Date.now()
+    if (now < wheelLockRef.current) return
+    const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+    if (delta > 28) {
+      wheelLockRef.current = now + 420
       setPage(p => Math.min(totalPages - 1, p + 1))
-    } else if (e.deltaY < -30 || e.deltaX < -30) {
+    } else if (delta < -28) {
+      wheelLockRef.current = now + 420
       setPage(p => Math.max(0, p - 1))
     }
   }
@@ -164,6 +198,7 @@ export const Launchpad: React.FC = () => {
 
       {/* App Grid */}
       <div
+        ref={gridAreaRef}
         className="lp-grid-area"
         onClick={(e) => {
           if (e.target === e.currentTarget) api?.close?.()
@@ -208,6 +243,14 @@ export const Launchpad: React.FC = () => {
       {/* Pagination Dots */}
       {totalPages > 1 && (
         <div className="lp-dots" onClick={e => e.stopPropagation()}>
+          <button
+            className="lp-page-arrow"
+            onClick={() => setPage(p => Math.max(0, p - 1))}
+            disabled={safePage === 0}
+            aria-label="Previous page"
+          >
+            <ChevronLeft size={14} strokeWidth={2.2} />
+          </button>
           {Array.from({ length: totalPages }).map((_, i) => (
             <button
               key={i}
@@ -216,6 +259,14 @@ export const Launchpad: React.FC = () => {
               aria-label={`Page ${i + 1}`}
             />
           ))}
+          <button
+            className="lp-page-arrow"
+            onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
+            disabled={safePage === totalPages - 1}
+            aria-label="Next page"
+          >
+            <ChevronRight size={14} strokeWidth={2.2} />
+          </button>
         </div>
       )}
 

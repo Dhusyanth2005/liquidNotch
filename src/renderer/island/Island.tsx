@@ -265,6 +265,14 @@ export const Island: React.FC = () => {
     clipPath2d: isNotchMode ? buildNotchPath(targetW, targetH, notchEar, currentRadius) : undefined,
     edgeInsetX: notchEar,
     animating: glassAnimating,
+    backgroundOpacity: 0.06,
+    displace: 0.12,
+    saturation: 1.45,
+    distortionScale: -115,
+    redOffset: 0,
+    greenOffset: 4,
+    blueOffset: 10,
+    bezelWidth: 22,
   })
   const autoExtracted = media?.albumArt ? artColor : (isLight ? '#111115' : '#ffffff')
   const accent        = config.appearance.autoAccent ? autoExtracted : config.appearance.accentColor
@@ -874,7 +882,7 @@ export const Island: React.FC = () => {
           paddingLeft: notchEar,
           paddingRight: notchEar,
           background: isGlass ? liquidGlass.backgroundColor : activeSurface.bg,
-          border: isNotchMode ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border),
+          border: isNotchMode ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.34)' : activeSurface.border),
           color: activeSurface.text,
           fontFamily: activeFont.family,
           ...(isNotchMode ? {
@@ -883,7 +891,14 @@ export const Island: React.FC = () => {
           ...(isGlass ? {
             backdropFilter: liquidGlass.backdropFilter,
             WebkitBackdropFilter: liquidGlass.backdropFilter,
-            boxShadow: isNotchMode ? 'none' : liquidGlass.boxShadow,
+            boxShadow: isNotchMode
+              ? 'none'
+              : [
+                  'inset 0 1px 0 0 rgba(255, 255, 255, 0.52)',
+                  'inset 0 -1px 0 0 rgba(255, 255, 255, 0.24)',
+                  'inset 0 0 10px 1px rgba(255, 255, 255, 0.09)',
+                  '0 10px 30px rgba(0, 0, 0, 0.35)',
+                ].join(', '),
           } : {}),
         } as MotionStyle}
       >
@@ -907,20 +922,20 @@ export const Island: React.FC = () => {
               fill="none"
               stroke={
                 isGlass
-                  ? 'rgba(255, 255, 255, 0.28)'
+                  ? 'rgba(255, 255, 255, 0.44)'
                   : isLight
                     ? 'rgba(0, 0, 0, 0.14)'
                     : 'rgba(255, 255, 255, 0.14)'
               }
-              strokeWidth="1.5"
+              strokeWidth={isGlass ? '3' : '2'}
               vectorEffect="non-scaling-stroke"
             />
             {isGlass && (
               <path
                 d={buildNotchPath(targetW, targetH, notchEar, currentRadius)}
                 fill="none"
-                stroke="rgba(255, 255, 255, 0.08)"
-                strokeWidth="5"
+                stroke="rgba(255, 255, 255, 0.14)"
+                strokeWidth="10"
                 vectorEffect="non-scaling-stroke"
               />
             )}
@@ -2549,7 +2564,7 @@ const ControlTile: React.FC<{
   active: boolean; circleColor?: string; tileBg?: string; iconColor?: string; onToggle?: () => void
 }> = ({ icon, label, sub, active, circleColor = '#3b82f6', tileBg, iconColor, onToggle }) => (
   <button className={`ctrl-tile${active ? ' active' : ''}`} onClick={onToggle}
-    style={active && tileBg ? { background: tileBg, borderColor: 'rgba(255,255,255,0.08)' } : {}}>
+    style={active && tileBg ? ({ '--tile-color': circleColor, background: tileBg, borderColor: 'rgba(255,255,255,0.08)' } as React.CSSProperties) : {}}>
     <div className="ctrl-tile-ico"
       style={active ? { background: circleColor, color: '#fff' } : (iconColor ? { color: iconColor } : {})}>
       {icon}

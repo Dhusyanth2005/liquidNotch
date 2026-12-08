@@ -134,21 +134,38 @@ html, body, #root {
   position: relative;
   z-index: 1;
   flex: 1;
+  min-height: 0;
   width: 100%;
   max-width: 1120px;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .lp-grid {
   width: 100%;
+  padding: 6px 0;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   row-gap: 30px;
   column-gap: 16px;
   align-content: start;
+}
+
+@media (max-height: 820px) {
+  .lp-backdrop {
+    padding: 24px 56px 20px;
+  }
+  .lp-search-wrap {
+    margin-bottom: 20px;
+  }
+  .lp-grid {
+    row-gap: 18px;
+  }
+  .lp-dots {
+    margin-top: 10px;
+  }
 }
 
 .lp-app-item {
@@ -274,6 +291,30 @@ html, body, #root {
   cursor: pointer;
   transition: width 0.25s cubic-bezier(0.22, 1, 0.36, 1),
               background 0.2s ease;
+}
+
+.lp-page-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.lp-page-arrow:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.lp-page-arrow:disabled {
+  opacity: 0.25;
+  cursor: default;
 }
 
 .lp-dot:hover {

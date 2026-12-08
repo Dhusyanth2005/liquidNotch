@@ -22,6 +22,7 @@ export type GlassSurfaceOptions = {
   refraction?: boolean
   clipPath2d?: string
   edgeInsetX?: number
+  bezelWidth?: number
   animating?: boolean
 }
 
@@ -67,6 +68,104 @@ function checkSupportsSvgFilters(filterId: string): boolean {
   return div.style.backdropFilter !== ''
 }
 
+function buildSdfDisplacementMapUrl(params: {
+  width: number
+  height: number
+  borderRadius: number
+  bezelWidth: number
+  edgeInsetX?: number
+  clipPath2d?: string
+}): string {
+  const actualWidth = Math.max(2, Math.round(params.width))
+  const actualHeight = Math.max(2, Math.round(params.height))
+  if (typeof document === 'undefined') return ''
+  const canvas = document.createElement('canvas')
+  canvas.width = actualWidth
+  canvas.height = actualHeight
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return ''
+
+  const insetX = Math.max(0, params.edgeInsetX ?? 0)
+  const innerW = Math.max(2, actualWidth - insetX * 2)
+  const r = Math.min(params.borderRadius, innerW / 2, actualHeight / 2)
+  const bezel = Math.max(2, Math.min(params.bezelWidth, Math.min(innerW, actualHeight) * 0.44))
+  const centerX = actualWidth / 2
+  const halfH = actualHeight / 2
+  const hx = innerW / 2 - r
+  const hy = halfH - r
+
+  const img = ctx.createImageData(actualWidth, actualHeight)
+  const data = img.data
+
+  for (let py = 0; py < actualHeight; py++) {
+    const y = py + 0.5
+    const dy = y - halfH
+    const absY = dy < 0 ? -dy : dy
+    const qy = absY - hy
+    const sy = dy < 0 ? -1 : 1
+
+    for (let px = 0; px < actualWidth; px++) {
+      const x = px + 0.5
+      const dx = x - centerX
+      const absX = dx < 0 ? -dx : dx
+      const qx = absX - hx
+      const sx = dx < 0 ? -1 : 1
+
+      const ox = qx > 0 ? qx : 0
+      const oy = qy > 0 ? qy : 0
+      const outDist = Math.hypot(ox, oy)
+      const inDist = Math.min(Math.max(qx, qy), 0)
+      const sd = outDist + inDist - r
+      const d = -sd // >0 inside body, <0 outside
+
+      const idx = (py * actualWidth + px) * 4
+      if (d <= -1 && !params.clipPath2d) {
+        data[idx] = 128
+        data[idx + 1] = 128
+        data[idx + 2] = 128
+        data[idx + 3] = 0
+        continue
+      }
+
+      const alpha = params.clipPath2d ? 255 : (d >= 0 ? 255 : Math.max(0, Math.round((1 + d) * 255)))
+      if (d >= bezel || d < 0) {
+        data[idx] = 128
+        data[idx + 1] = 128
+        data[idx + 2] = 128
+        data[idx + 3] = alpha
+        continue
+      }
+
+      let nx = 0
+      let ny = 0
+      if (qx > 0 && qy > 0) {
+        const len = Math.hypot(qx, qy) || 1
+        nx = sx * (qx / len)
+        ny = sy * (qy / len)
+      } else if (qx > qy) {
+        nx = sx
+      } else {
+        ny = sy
+      }
+
+      const t = Math.max(0, Math.min(1, 1 - Math.max(0, d) / bezel))
+      const strength = Math.pow(t, 1.25)
+      data[idx] = Math.round(128 + nx * strength * 127)
+      data[idx + 1] = Math.round(128 + ny * strength * 127)
+      data[idx + 2] = 128
+      data[idx + 3] = alpha
+    }
+  }
+
+  ctx.putImageData(img, 0, 0)
+  if (params.clipPath2d && typeof Path2D !== 'undefined') {
+    ctx.globalCompositeOperation = 'destination-in'
+    ctx.fillStyle = '#ffffff'
+    ctx.fill(new Path2D(params.clipPath2d))
+  }
+  return canvas.toDataURL('image/png')
+}
+
 function buildDisplacementMapUrl(params: {
   width: number
   height: number
@@ -82,6 +181,7 @@ function buildDisplacementMapUrl(params: {
   maskId: string
   clipPath2d?: string
   edgeInsetX?: number
+  bezelWidth?: number
   animating?: boolean
 }) {
   const {
@@ -163,6 +263,7 @@ export function useGlassSurface({
   refraction = true,
   clipPath2d,
   edgeInsetX = 0,
+  bezelWidth = 16,
   animating = false,
 }: GlassSurfaceOptions) {
   const uniqueId = useId().replace(/:/g, '-')
@@ -222,36 +323,20 @@ export function useGlassSurface({
   const mixBlendStr = String(mixBlendMode)
   const mapUrl = useMemo(() => {
     if (!refractive) return ''
-    return buildDisplacementMapUrl({
+    return buildSdfDisplacementMapUrl({
       width: size.w,
       height: size.h,
       borderRadius,
-      borderWidth,
-      brightness,
-      opacity,
-      blur,
-      mixBlendMode: mixBlendStr,
-      redGradId,
-      blueGradId,
-      softId,
-      maskId,
-      clipPath2d,
+      bezelWidth,
       edgeInsetX,
+      clipPath2d,
     })
   }, [
     refractive,
     size.w,
     size.h,
     borderRadius,
-    borderWidth,
-    brightness,
-    opacity,
-    blur,
-    mixBlendStr,
-    redGradId,
-    blueGradId,
-    softId,
-    maskId,
+    bezelWidth,
     clipPath2d,
     edgeInsetX,
   ])

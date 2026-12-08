@@ -39,6 +39,8 @@ import {
   Battery,
   Terminal,
   Settings as SettingsIcon,
+  ChevronLeft,
+  ChevronRight,
   type LucideIcon,
 } from 'lucide-react'
 import previewCover from './preview-cover.jpg'
@@ -105,6 +107,8 @@ export const Settings: React.FC = () => {
   const { config, patchConfig } = useAppConfig()
   const [tab, setTab] = useState<Tab>('general')
   const [query, setQuery] = useState('')
+  const [lpPreviewPage, setLpPreviewPage] = useState(0)
+  const [lpPreviewQuery, setLpPreviewQuery] = useState('')
   const [previewState, setPreviewState] = useState<'resting' | 'open'>('resting')
   const [previewVol, setPreviewVol] = useState(72)
   const dockMouseX = useMotionValue(Infinity)
@@ -452,6 +456,262 @@ export const Settings: React.FC = () => {
                 <span style={styles.previewCaption}>Live preview</span>
               </div>
             </div>
+            )
+          })() : tab === 'launchpad' ? (() => {
+            const previewApps = [
+              { name: 'Explorer', color: '#f59e0b', glyph: '📁' },
+              { name: 'Browser', color: '#38bdf8', glyph: '🌐' },
+              { name: 'Terminal', color: '#334155', glyph: '>_', mono: true },
+              { name: 'Music', color: '#ec4899', glyph: '🎵' },
+              { name: 'Photos', color: '#60a5fa', glyph: '🖼' },
+              { name: 'Notes', color: '#facc15', glyph: '📝' },
+              { name: 'Mail', color: '#3b82f6', glyph: '✉️' },
+              { name: 'Calendar', color: '#ef4444', glyph: '📅' },
+              { name: 'Settings', color: '#64748b', glyph: '⚙️' },
+              { name: 'Store', color: '#0ea5e9', glyph: '🛍️' },
+              { name: 'Clock', color: '#1e293b', glyph: '⏰' },
+              { name: 'Camera', color: '#475569', glyph: '📷' },
+              { name: 'Weather', color: '#0284c7', glyph: '⛅' },
+              { name: 'Maps', color: '#22c55e', glyph: '🗺️' },
+              { name: 'Code', color: '#2563eb', glyph: '</>', mono: true },
+              { name: 'Files', color: '#8b5cf6', glyph: '🗂️' },
+              { name: 'Calculator', color: '#f97316', glyph: '÷' },
+              { name: 'Video', color: '#e11d48', glyph: '🎬' },
+              { name: 'Spotify', color: '#16a34a', glyph: '🎧' },
+              { name: 'Discord', color: '#6366f1', glyph: '💬' },
+              { name: 'Steam', color: '#1d4ed8', glyph: '🎮' },
+              { name: 'Figma', color: '#a855f7', glyph: '🎨' },
+              { name: 'Notion', color: '#3f3f46', glyph: 'N', mono: true },
+              { name: 'Podcasts', color: '#9333ea', glyph: '🎙️' },
+              { name: 'Recorder', color: '#dc2626', glyph: '⏺️' },
+              { name: 'Books', color: '#ea580c', glyph: '📚' },
+              { name: 'Tasks', color: '#10b981', glyph: '✓', mono: true },
+              { name: 'Compass', color: '#0891b2', glyph: '🧭' },
+            ]
+            const q = lpPreviewQuery.trim().toLowerCase()
+            const filteredLp = q ? previewApps.filter(a => a.name.toLowerCase().includes(q)) : previewApps
+            const perPage = 21
+            const totalLpPages = Math.max(1, Math.ceil(filteredLp.length / perPage))
+            const safeLpPage = Math.min(lpPreviewPage, totalLpPages - 1)
+            const visibleLp = filteredLp.slice(safeLpPage * perPage, (safeLpPage + 1) * perPage)
+
+            return (
+              <div style={styles.preview}>
+                <div
+                  style={{
+                    ...styles.previewStage,
+                    height: 368,
+                    padding: 0,
+                    display: 'block',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      padding: '20px 28px 14px',
+                      background: 'rgba(0, 0, 0, 0.72)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      fontFamily: activeFont.family,
+                    }}
+                  >
+                    {/* Mini Launchpad Search */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        width: 170,
+                        height: 26,
+                        padding: '0 10px',
+                        borderRadius: 999,
+                        background: 'rgba(255, 255, 255, 0.1)',
+                        border: '1px solid rgba(255, 255, 255, 0.16)',
+                      }}
+                    >
+                      <Search size={11} color="rgba(255,255,255,0.55)" />
+                      <input
+                        type="text"
+                        value={lpPreviewQuery}
+                        onChange={(e) => { setLpPreviewQuery(e.target.value); setLpPreviewPage(0) }}
+                        placeholder="Search"
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          background: 'transparent',
+                          border: 'none',
+                          outline: 'none',
+                          color: '#fff',
+                          fontSize: 11,
+                          fontFamily: 'inherit',
+                        }}
+                      />
+                      {lpPreviewQuery && (
+                        <button
+                          type="button"
+                          onClick={() => { setLpPreviewQuery(''); setLpPreviewPage(0) }}
+                          style={{
+                            background: 'rgba(255,255,255,0.22)',
+                            border: 'none',
+                            color: '#fff',
+                            width: 13,
+                            height: 13,
+                            borderRadius: '50%',
+                            fontSize: 10,
+                            lineHeight: 1,
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Mini 7x2 App Grid */}
+                    <div
+                      style={{
+                        width: '100%',
+                        maxWidth: 540,
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+                        rowGap: 12,
+                        columnGap: 10,
+                        alignContent: 'start',
+                        minHeight: 222,
+                      }}
+                    >
+                      {visibleLp.length === 0 ? (
+                        <div style={{ gridColumn: '1 / -1', textAlign: 'center', paddingTop: 48, fontSize: 12, color: 'rgba(255,255,255,0.45)' }}>
+                          No applications found
+                        </div>
+                      ) : visibleLp.map((app) => (
+                        <motion.div
+                          key={app.name}
+                          whileHover={{ y: -2, scale: 1.06 }}
+                          transition={{ duration: 0.14 }}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 4,
+                            padding: '5px 2px',
+                            borderRadius: 10,
+                            cursor: 'default',
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: 38,
+                              height: 38,
+                              borderRadius: 10,
+                              background: `linear-gradient(145deg, ${app.color}, rgba(0,0,0,0.28))`,
+                              border: '1px solid rgba(255,255,255,0.18)',
+                              boxShadow: '0 6px 14px rgba(0,0,0,0.35)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: app.mono ? 13 : 17,
+                              fontWeight: 700,
+                              color: '#fff',
+                            }}
+                          >
+                            {app.glyph}
+                          </div>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              color: 'rgba(255,255,255,0.88)',
+                              maxWidth: 64,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {app.name}
+                          </span>
+                        </motion.div>
+                      ))}
+                    </div>
+
+                    {/* Mini Pagination Bar with Left / Dots / Right */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        background: 'rgba(255, 255, 255, 0.08)',
+                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        disabled={safeLpPage === 0}
+                        onClick={() => setLpPreviewPage(p => Math.max(0, p - 1))}
+                        aria-label="Previous preview page"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: 16,
+                          height: 16,
+                          border: 'none',
+                          background: 'transparent',
+                          color: '#fff',
+                          opacity: safeLpPage === 0 ? 0.25 : 0.75,
+                          cursor: safeLpPage === 0 ? 'default' : 'pointer',
+                        }}
+                      >
+                        <ChevronLeft size={12} />
+                      </button>
+                      {Array.from({ length: totalLpPages }).map((_, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => setLpPreviewPage(i)}
+                          aria-label={`Preview page ${i + 1}`}
+                          style={{
+                            width: i === safeLpPage ? 16 : 6,
+                            height: 6,
+                            borderRadius: 999,
+                            border: 'none',
+                            background: i === safeLpPage ? '#fff' : 'rgba(255,255,255,0.3)',
+                            cursor: 'pointer',
+                            transition: 'width 0.2s ease, background 0.2s ease',
+                          }}
+                        />
+                      ))}
+                      <button
+                        type="button"
+                        disabled={safeLpPage >= totalLpPages - 1}
+                        onClick={() => setLpPreviewPage(p => Math.min(totalLpPages - 1, p + 1))}
+                        aria-label="Next preview page"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: 16,
+                          height: 16,
+                          border: 'none',
+                          background: 'transparent',
+                          color: '#fff',
+                          opacity: safeLpPage >= totalLpPages - 1 ? 0.25 : 0.75,
+                          cursor: safeLpPage >= totalLpPages - 1 ? 'default' : 'pointer',
+                        }}
+                      >
+                        <ChevronRight size={12} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             )
           })() : tab !== 'general' && (() => {
             const isNotch = notchMode === 'notch'

@@ -221,10 +221,10 @@ export class WindowManager {
             if (!this._taskbarVisible && !win.isDestroyed()) {
               win.setOpacity(0)
             }
-          }, 150)
+          }, 230)
         }
       }
-    }, 32)
+    }, 16)
   }
 
   async createIslandWindow(): Promise<BrowserWindow> {

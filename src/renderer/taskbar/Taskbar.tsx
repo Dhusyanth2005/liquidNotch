@@ -40,7 +40,18 @@ export const Taskbar: React.FC = () => {
   const isGlass = !isBlurred && config.appearance.surface === 'glass'
   const dockMouseX = useMotionValue(Infinity)
   const taskbarRadius = Math.max(10, config.appearance.cornerRadius + 4)
-  const liquidGlass = useGlassSurface({ enabled: !isDocked && !isBlurred && isGlass, borderRadius: taskbarRadius })
+  const liquidGlass = useGlassSurface({
+    enabled: !isDocked && !isBlurred && isGlass,
+    borderRadius: taskbarRadius,
+    backgroundOpacity: 0.08,
+    displace: 0.16,
+    saturation: 1.3,
+    distortionScale: -64,
+    redOffset: 0,
+    greenOffset: 2,
+    blueOffset: 5,
+    bezelWidth: 17,
+  })
   const [runningApps, setRunningApps] = useState<AppInfo[]>([])
   const [pinnedExes, setPinnedExes] = useState<string[]>([])
   const [pinnedMeta, setPinnedMeta] = useState<Record<string, PinnedMeta>>({})
@@ -226,36 +237,45 @@ export const Taskbar: React.FC = () => {
           zIndex={1}
         />
       )}
-      <div
+      <motion.div
         style={{ position: 'relative', zIndex: 2 }}
+        initial={false}
+        animate={isDocked
+          ? (visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 58, scale: 1 })
+          : (visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 20, scale: 0.97 })
+        }
+        transition={isDocked
+          ? (visible
+            ? { type: 'spring', stiffness: 420, damping: 34, mass: 0.72 }
+            : { duration: 0.18, ease: [0.4, 0, 1, 1] })
+          : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+        }
         onMouseMove={(e) => {
           if (!isBlurred && showDockedEffect) dockMouseX.set(e.clientX)
         }}
         onMouseLeave={() => dockMouseX.set(Infinity)}
       >
-        {isDocked && visible && (
+        {isDocked && (
           <DockedWaveBackdrop
             mouseX={dockMouseX}
             enabled={showDockedEffect}
+            isGlass={isGlass}
             height={52}
             ear={10}
             radius={Math.min(config.appearance.cornerRadius, 18)}
-            fill={isGlass ? 'rgba(0, 0, 0, 0.42)' : activeSurface.bg}
+            fill={activeSurface.bg}
             stroke={isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.16)'}
           />
         )}
-        <motion.div
+        <div
           ref={isDocked || isBlurred ? undefined : liquidGlass.ref}
           className={`taskbar-pill${isLight ? ' theme-light' : ''}`}
-          initial={{ opacity: 0, y: 20, scale: 0.97 }}
-          animate={visible ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 20, scale: 0.97 }}
-          transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
           style={{
             position: 'relative',
             zIndex: 1,
             padding: isDocked ? '8px 24px' : '8px 14px',
             background: isDocked || isBlurred ? 'transparent' : (isGlass ? liquidGlass.backgroundColor : activeSurface.bg),
-            border: isDocked || isBlurred ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border),
+            border: isDocked || isBlurred ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.34)' : activeSurface.border),
             color: isBlurred ? '#ffffff' : activeSurface.text,
             borderRadius: isDocked || isBlurred ? 0 : taskbarRadius,
             fontFamily: activeFont.family,
@@ -267,7 +287,12 @@ export const Taskbar: React.FC = () => {
             ...(!isDocked && !isBlurred && isGlass ? {
               backdropFilter: liquidGlass.backdropFilter,
               WebkitBackdropFilter: liquidGlass.backdropFilter,
-              boxShadow: liquidGlass.boxShadow,
+              boxShadow: [
+                'inset 0 1px 0 0 rgba(255, 255, 255, 0.52)',
+                'inset 0 -1px 0 0 rgba(255, 255, 255, 0.24)',
+                'inset 0 0 10px 1px rgba(255, 255, 255, 0.09)',
+                '0 10px 30px rgba(0, 0, 0, 0.35)',
+              ].join(', '),
             } : {}),
             ...({
               '--glass-bg': isDocked || isBlurred ? 'transparent' : (isGlass ? 'rgb(0 0 0 / 0.26)' : activeSurface.bg),
@@ -381,8 +406,8 @@ export const Taskbar: React.FC = () => {
           </div>
           <Bell size={14} strokeWidth={2} className="tray-bell" />
         </button>
-        </motion.div>
-      </div>
+        </div>
+      </motion.div>
     </div>
   )
 }
@@ -473,14 +498,17 @@ const DockStaticIcon: React.FC<{
 const DockedWaveBackdrop: React.FC<{
   mouseX: MotionValue<number>
   enabled: boolean
+  isGlass?: boolean
   height: number
   ear: number
   radius: number
   fill: string
   stroke: string
-}> = ({ mouseX, enabled, height, ear, radius, fill, stroke }) => {
+}> = ({ mouseX, enabled, isGlass = false, height, ear, radius, fill, stroke }) => {
   const wrapRef = useRef<HTMLDivElement>(null)
+  const glassLayerRef = useRef<HTMLDivElement>(null)
   const pathRef = useRef<SVGPathElement>(null)
+  const glowPathRef = useRef<SVGPathElement>(null)
   const [boxW, setBoxW] = useState(440)
 
   const ampTarget = useMotionValue(0)
@@ -490,6 +518,24 @@ const DockedWaveBackdrop: React.FC<{
 
   const bulgeMax = 12
   const svgH = height + bulgeMax
+  const restTopL = ear + radius
+  const restTopR = Math.max(restTopL + 2, boxW - ear - radius)
+  const restPath = `M 0,${bulgeMax + height} Q ${ear},${bulgeMax + height} ${ear},${bulgeMax + height - ear} L ${ear},${bulgeMax + radius} Q ${ear},${bulgeMax} ${restTopL},${bulgeMax} L ${restTopR},${bulgeMax} Q ${boxW - ear},${bulgeMax} ${boxW - ear},${bulgeMax + radius} L ${boxW - ear},${bulgeMax + height - ear} Q ${boxW - ear},${bulgeMax + height} ${boxW},${bulgeMax + height} Z`
+
+  const dockedGlass = useGlassSurface({
+    enabled: isGlass,
+    borderRadius: radius,
+    clipPath2d: restPath,
+    edgeInsetX: ear,
+    backgroundOpacity: 0.08,
+    displace: 0.16,
+    saturation: 1.3,
+    distortionScale: -64,
+    redOffset: 0,
+    greenOffset: 2,
+    blueOffset: 5,
+    bezelWidth: 17,
+  })
 
   useEffect(() => {
     const el = wrapRef.current
@@ -515,10 +561,10 @@ const DockedWaveBackdrop: React.FC<{
       const cx = cxSpring.get()
 
       if (amp < 0.15) {
-        p.setAttribute(
-          'd',
-          `M 0,${y0 + height} Q ${ear},${y0 + height} ${ear},${y0 + height - ear} L ${ear},${y0 + radius} Q ${ear},${y0} ${topL},${y0} L ${topR},${y0} Q ${w - ear},${y0} ${w - ear},${y0 + radius} L ${w - ear},${y0 + height - ear} Q ${w - ear},${y0 + height} ${w},${y0 + height} Z`
-        )
+        const dRest = `M 0,${y0 + height} Q ${ear},${y0 + height} ${ear},${y0 + height - ear} L ${ear},${y0 + radius} Q ${ear},${y0} ${topL},${y0} L ${topR},${y0} Q ${w - ear},${y0} ${w - ear},${y0 + radius} L ${w - ear},${y0 + height - ear} Q ${w - ear},${y0 + height} ${w},${y0 + height} Z`
+        p.setAttribute('d', dRest)
+        glowPathRef.current?.setAttribute('d', dRest)
+        if (glassLayerRef.current) glassLayerRef.current.style.clipPath = `path('${dRest}')`
         return
       }
 
@@ -549,7 +595,10 @@ const DockedWaveBackdrop: React.FC<{
         `Q ${w - ear},${y0 + height} ${w},${y0 + height}`,
         'Z'
       )
-      p.setAttribute('d', parts.join(' '))
+      const dWave = parts.join(' ')
+      p.setAttribute('d', dWave)
+      glowPathRef.current?.setAttribute('d', dWave)
+      if (glassLayerRef.current) glassLayerRef.current.style.clipPath = `path('${dWave}')`
     }
 
     draw()
@@ -590,8 +639,40 @@ const DockedWaveBackdrop: React.FC<{
         pointerEvents: 'none',
       }}
     >
-      <svg width={boxW} height={svgH} viewBox={`0 0 ${boxW} ${svgH}`} style={{ display: 'block' }}>
-        <path ref={pathRef} fill={fill} stroke={stroke} strokeWidth="1" />
+      {isGlass && (
+        <div
+          ref={(node) => {
+            glassLayerRef.current = node
+            ;(dockedGlass.ref as React.MutableRefObject<HTMLDivElement | null>).current = node
+          }}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: dockedGlass.backgroundColor,
+            backdropFilter: dockedGlass.backdropFilter,
+            WebkitBackdropFilter: dockedGlass.backdropFilter,
+            clipPath: `path('${restPath}')`,
+            pointerEvents: 'none',
+          }}
+        >
+          <GlassSurfaceSvg data={dockedGlass.svgData} />
+        </div>
+      )}
+      <svg width={boxW} height={svgH} viewBox={`0 0 ${boxW} ${svgH}`} style={{ position: 'relative', display: 'block' }}>
+        <path
+          ref={pathRef}
+          fill={isGlass ? 'none' : fill}
+          stroke={isGlass ? 'rgba(255, 255, 255, 0.38)' : stroke}
+          strokeWidth={isGlass ? 1.5 : 1}
+        />
+        {isGlass && (
+          <path
+            ref={glowPathRef}
+            fill="none"
+            stroke="rgba(255, 255, 255, 0.12)"
+            strokeWidth={5}
+          />
+        )}
       </svg>
     </div>
   )
