@@ -287,6 +287,11 @@ export class WindowManager {
     this._islandVisible = true
     this._startIslandAutoHide(win)
 
+    win.on('blur', () => {
+      if (this._islandH > 50) {
+        win.webContents.send('island:cursor-outside')
+      }
+    })
     win.on('closed', () => {
       if (this._islandAutoHideTimer) { clearTimeout(this._islandAutoHideTimer); this._islandAutoHideTimer = null }
       if (this._stopFgWatch) { this._stopFgWatch(); this._stopFgWatch = null }
@@ -342,6 +347,7 @@ export class WindowManager {
           win.setAlwaysOnTop(true, 'screen-saver')
           win.moveTop()
           win.setOpacity(1)
+          win.webContents.send('island:visibility', true)
         }
         // Only capture mouse events when cursor is actually over the notch/top trigger;
         // otherwise pass clicks through the transparent 520x276 canvas!
@@ -366,6 +372,7 @@ export class WindowManager {
           outsideSince = 0
           win.setOpacity(0)
           win.setIgnoreMouseEvents(true)
+          win.webContents.send('island:visibility', false)
         }
       }
       const active = this._islandVisible || this._islandH > 50 || atTopEdge || inHitbox
@@ -452,6 +459,11 @@ export class WindowManager {
       win.loadFile(join(__dirname, '../renderer/settings/index.html'))
     }
 
+    win.on('blur', () => {
+      if (this._islandH > 50) {
+        win.webContents.send('island:cursor-outside')
+      }
+    })
     win.on('closed', () => { this.windows.settings = null })
     this.windows.settings = win
     return win
@@ -498,6 +510,11 @@ export class WindowManager {
       if (this._launchpadVisible) {
         this._launchpadLastBlurAt = Date.now()
         this.closeLaunchpad()
+      }
+    })
+    win.on('blur', () => {
+      if (this._islandH > 50) {
+        win.webContents.send('island:cursor-outside')
       }
     })
     win.on('closed', () => {
@@ -629,6 +646,11 @@ export class WindowManager {
         query: { mins: String(mins), sec: String(secLeft) }
       })
     }
+    win.on('blur', () => {
+      if (this._islandH > 50) {
+        win.webContents.send('island:cursor-outside')
+      }
+    })
     win.on('closed', () => { this.windows.focus = null })
     this.windows.focus = win
   }

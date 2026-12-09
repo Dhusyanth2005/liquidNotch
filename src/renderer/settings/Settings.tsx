@@ -109,6 +109,7 @@ export const Settings: React.FC = () => {
   const [query, setQuery] = useState('')
   const [lpPreviewPage, setLpPreviewPage] = useState(0)
   const [lpPreviewQuery, setLpPreviewQuery] = useState('')
+  const [showGlassConfirm, setShowGlassConfirm] = useState(false)
   const [previewState, setPreviewState] = useState<'resting' | 'open'>('resting')
   const [previewVol, setPreviewVol] = useState(72)
   const dockMouseX = useMotionValue(Infinity)
@@ -168,6 +169,8 @@ export const Settings: React.FC = () => {
   const setCornerRadius = (cornerRadius: number) => patchConfig({ appearance: { cornerRadius } })
   const surface = config.appearance.surface
   const setSurface = (surface: SurfaceId) => patchConfig({ appearance: { surface } })
+  const glassLevel = Math.max(0, Math.min(100, config.appearance.glassLevel ?? 100))
+  const setGlassLevel = (glassLevel: number) => patchConfig({ appearance: { glassLevel } })
 
   const effectiveAccent = autoAccent ? '#e89b6c' : accentColor
   const activeFont = FONT_OPTIONS.find((f) => f.id === fontId) ?? FONT_OPTIONS[0]
@@ -745,8 +748,8 @@ export const Settings: React.FC = () => {
                           width: '100%',
                           height: '100%',
                           padding: isNotch ? `0 ${ear + 10}px` : '0 10px',
-                          background: isGlass ? 'rgba(0, 0, 0, 0.36)' : activeSurface.bg,
-                          border: isNotch ? 'none' : (isGlass ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border),
+                          background: isGlass ? `rgba(0, 0, 0, ${(0.12 + (1 - glassLevel / 100) * 0.26).toFixed(2)})` : activeSurface.bg,
+                          border: isNotch ? 'none' : (isGlass ? `1px solid rgba(255, 255, 255, ${(0.18 + (glassLevel / 100) * 0.2).toFixed(2)})` : activeSurface.border),
                           boxShadow: isNotch ? 'none' : (isGlass ? 'inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 30px rgba(0,0,0,0.3)' : '0 10px 30px rgba(0,0,0,0.45)'),
                           backdropFilter: 'none',
                           WebkitBackdropFilter: 'none',
@@ -783,8 +786,8 @@ export const Settings: React.FC = () => {
                           width: '100%',
                           height: '100%',
                           padding: isNotch ? `8px ${ear + 14}px 12px` : '8px 14px 12px',
-                          background: isGlass && !previewAmbient ? 'rgba(0, 0, 0, 0.36)' : activeSurface.bg,
-                          border: isNotch ? 'none' : (isGlass && !previewAmbient ? '1px solid rgba(255, 255, 255, 0.24)' : activeSurface.border),
+                          background: isGlass && !previewAmbient ? `rgba(0, 0, 0, ${(0.12 + (1 - glassLevel / 100) * 0.26).toFixed(2)})` : activeSurface.bg,
+                          border: isNotch ? 'none' : (isGlass && !previewAmbient ? `1px solid rgba(255, 255, 255, ${(0.18 + (glassLevel / 100) * 0.2).toFixed(2)})` : activeSurface.border),
                           boxShadow: isNotch ? 'none' : (isGlass && !previewAmbient ? 'inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 14px 36px rgba(0,0,0,0.32)' : '0 14px 36px rgba(0,0,0,0.5)'),
                           backdropFilter: 'none',
                           WebkitBackdropFilter: 'none',
@@ -1237,7 +1240,7 @@ export const Settings: React.FC = () => {
                 </div>
 
                 {/* Surface */}
-                <div style={styles.rowLast}>
+                <div style={isGlass ? styles.row : styles.rowLast}>
                   <div style={styles.rowText}>
                     <div style={styles.rowLabel}>Surface</div>
                     <div style={styles.rowDesc}>Choose notch and panel material theme</div>
@@ -1249,7 +1252,13 @@ export const Settings: React.FC = () => {
                         <button
                           key={s.id}
                           type="button"
-                          onClick={() => setSurface(s.id)}
+                          onClick={() => {
+                            if (s.id === 'glass' && surface !== 'glass') {
+                              setShowGlassConfirm(true)
+                            } else {
+                              setSurface(s.id)
+                            }
+                          }}
                           style={{
                             ...styles.surfaceBtn,
                             ...(active ? styles.surfaceBtnActive : {}),
@@ -1262,6 +1271,43 @@ export const Settings: React.FC = () => {
                     })}
                   </div>
                 </div>
+
+                {/* Glass Level (shown when Glass surface is active) */}
+                {isGlass && (
+                  <div style={styles.rowLast}>
+                    <div style={styles.rowText}>
+                      <div style={styles.rowLabel}>Glass level</div>
+                      <div style={styles.rowDesc}>
+                        {glassLevel >= 75
+                          ? 'High — full edge-bending refraction'
+                          : glassLevel >= 20
+                            ? 'Balanced — moderate refraction & lighter GPU load'
+                            : 'Lightweight — smooth CSS blur only (lowest GPU/RAM)'}
+                      </div>
+                    </div>
+                    <div style={styles.progressSliderWrap}>
+                      <div style={styles.progressTrack}>
+                        <div
+                          style={{
+                            ...styles.progressFill,
+                            width: `${glassLevel}%`,
+                            background: effectiveAccent,
+                          }}
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={glassLevel}
+                          onChange={(e) => setGlassLevel(Number(e.target.value))}
+                          style={styles.progressRangeInput}
+                          aria-label="Glass level"
+                        />
+                      </div>
+                      <span style={styles.progressVal}>{glassLevel}%</span>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : tab === 'notch' ? (
               <div style={styles.card}>
@@ -1480,6 +1526,98 @@ export const Settings: React.FC = () => {
           </section>
         </main>
       </div>
+
+      {/* Glass Surface GPU/RAM Notice Modal */}
+      <AnimatePresence>
+        {showGlassConfirm && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            onClick={() => setShowGlassConfirm(false)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 60,
+              background: 'rgba(0, 0, 0, 0.56)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 20,
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: 400,
+                borderRadius: 16,
+                padding: '20px 22px',
+                background: isLight ? 'rgba(250, 250, 254, 0.98)' : 'rgba(22, 23, 30, 0.98)',
+                border: isLight ? '1px solid rgba(0, 0, 0, 0.12)' : '1px solid rgba(255, 255, 255, 0.16)',
+                boxShadow: '0 22px 54px rgba(0, 0, 0, 0.48)',
+                color: activeSurface.text,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              } as MotionStyle}
+            >
+              <div style={{ fontSize: 15.5, fontWeight: 700 }}>
+                Enable Liquid Glass Surface?
+              </div>
+              <div style={{ fontSize: 13, lineHeight: 1.5, color: activeSurface.subText }}>
+                Liquid Glass uses real-time edge-bending refraction and layered Windows DWM transparency, which consumes more <strong style={{ color: activeSurface.text }}>GPU &amp; RAM</strong> — especially on laptops during video calls or heavy multi-tab browsing. You can adjust the <strong style={{ color: activeSurface.text }}>Glass level</strong> slider anytime to reduce load.
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowGlassConfirm(false)}
+                  style={{
+                    height: 32,
+                    padding: '0 14px',
+                    borderRadius: 8,
+                    border: isLight ? '1px solid rgba(0,0,0,0.14)' : '1px solid rgba(255,255,255,0.16)',
+                    background: 'transparent',
+                    color: activeSurface.text,
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSurface('glass')
+                    setShowGlassConfirm(false)
+                  }}
+                  style={{
+                    height: 32,
+                    padding: '0 16px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: effectiveAccent,
+                    color: '#111115',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  Use it
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Bottom auto-update popup */}
       <AnimatePresence>

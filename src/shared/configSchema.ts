@@ -129,6 +129,7 @@ export interface AppearanceConfig {
   fontId: string
   cornerRadius: number
   surface: SurfaceId
+  glassLevel: number
 }
 
 export interface NotchConfig {
@@ -188,6 +189,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     fontId: 'segoe',
     cornerRadius: 18,
     surface: 'forest',
+    glassLevel: 100,
   },
   notch: {
     mode: 'island',

@@ -40,17 +40,21 @@ export const Taskbar: React.FC = () => {
   const isGlass = !isBlurred && config.appearance.surface === 'glass'
   const dockMouseX = useMotionValue(Infinity)
   const taskbarRadius = Math.max(10, config.appearance.cornerRadius + 4)
+  const glassLevel = Math.max(0, Math.min(100, config.appearance.glassLevel ?? 100))
+  const isHighGlass = glassLevel >= 75
+  const glassFactor = glassLevel / 100
   const liquidGlass = useGlassSurface({
     enabled: !isDocked && !isBlurred && isGlass,
     borderRadius: taskbarRadius,
-    backgroundOpacity: 0.08,
+    refraction: glassLevel >= 20,
+    backgroundOpacity: isHighGlass ? 0.08 : 0.08 + (1 - glassFactor) * 0.22,
     displace: 0.16,
-    saturation: 1.3,
-    distortionScale: -64,
+    saturation: isHighGlass ? 1.3 : 1.12 + 0.18 * glassFactor,
+    distortionScale: isHighGlass ? -64 : Math.round(-64 * glassFactor),
     redOffset: 0,
-    greenOffset: 2,
-    blueOffset: 5,
-    bezelWidth: 17,
+    greenOffset: isHighGlass ? 2 : 0,
+    blueOffset: isHighGlass ? 5 : 0,
+    bezelWidth: isHighGlass ? 17 : Math.max(8, Math.round(17 * (0.4 + 0.6 * glassFactor))),
   })
   const [runningApps, setRunningApps] = useState<AppInfo[]>([])
   const [pinnedExes, setPinnedExes] = useState<string[]>([])
@@ -267,6 +271,7 @@ export const Taskbar: React.FC = () => {
             mouseX={dockMouseX}
             enabled={showDockedEffect}
             isGlass={isGlass}
+            glassLevel={glassLevel}
             height={52}
             ear={10}
             radius={Math.min(config.appearance.cornerRadius, 18)}
@@ -512,12 +517,13 @@ const DockedWaveBackdrop: React.FC<{
   mouseX: MotionValue<number>
   enabled: boolean
   isGlass?: boolean
+  glassLevel?: number
   height: number
   ear: number
   radius: number
   fill: string
   stroke: string
-}> = ({ mouseX, enabled, isGlass = false, height, ear, radius, fill, stroke }) => {
+}> = ({ mouseX, enabled, isGlass = false, glassLevel = 100, height, ear, radius, fill, stroke }) => {
   const wrapRef = useRef<HTMLDivElement>(null)
   const pathRef = useRef<SVGPathElement>(null)
   const glowPathRef = useRef<SVGPathElement>(null)
@@ -534,19 +540,22 @@ const DockedWaveBackdrop: React.FC<{
   const restTopR = Math.max(restTopL + 2, boxW - ear - radius)
   const restPath = `M 0,${bulgeMax + height} Q ${ear},${bulgeMax + height} ${ear},${bulgeMax + height - ear} L ${ear},${bulgeMax + radius} Q ${ear},${bulgeMax} ${restTopL},${bulgeMax} L ${restTopR},${bulgeMax} Q ${boxW - ear},${bulgeMax} ${boxW - ear},${bulgeMax + radius} L ${boxW - ear},${bulgeMax + height - ear} Q ${boxW - ear},${bulgeMax + height} ${boxW},${bulgeMax + height} Z`
 
+  const isHighGlass = glassLevel >= 75
+  const glassFactor = Math.max(0, Math.min(1, glassLevel / 100))
   const dockedGlass = useGlassSurface({
     enabled: isGlass,
     borderRadius: radius,
     clipPath2d: restPath,
     edgeInsetX: ear,
-    backgroundOpacity: 0.08,
+    refraction: glassLevel >= 20,
+    backgroundOpacity: isHighGlass ? 0.08 : 0.08 + (1 - glassFactor) * 0.22,
     displace: 0.16,
-    saturation: 1.3,
-    distortionScale: -64,
+    saturation: isHighGlass ? 1.3 : 1.12 + 0.18 * glassFactor,
+    distortionScale: isHighGlass ? -64 : Math.round(-64 * glassFactor),
     redOffset: 0,
-    greenOffset: 2,
-    blueOffset: 5,
-    bezelWidth: 17,
+    greenOffset: isHighGlass ? 2 : 0,
+    blueOffset: isHighGlass ? 5 : 0,
+    bezelWidth: isHighGlass ? 17 : Math.max(8, Math.round(17 * (0.4 + 0.6 * glassFactor))),
   })
 
   useEffect(() => {

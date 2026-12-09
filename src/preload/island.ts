@@ -86,5 +86,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const fn = () => cb()
     ipcRenderer.on('island:cursor-outside', fn)
     return () => ipcRenderer.removeListener('island:cursor-outside', fn)
+  },
+  onVisibilityChange: (cb: (visible: boolean) => void) => {
+    const fn = (_e: any, v: boolean) => cb(v)
+    ipcRenderer.on('island:visibility', fn)
+    return () => ipcRenderer.removeListener('island:visibility', fn)
   }
 })

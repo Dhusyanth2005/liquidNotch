@@ -267,7 +267,8 @@ export function useGlassSurface({
   animating = false,
 }: GlassSurfaceOptions) {
   const uniqueId = useId().replace(/:/g, '-')
-  const filterId = `glass-filter-${uniqueId}`
+  const baseFilterId = `glass-filter-${uniqueId}`
+  const filterId = `${baseFilterId}-${Math.round(distortionScale)}`
   const redGradId = `red-grad-${uniqueId}`
   const blueGradId = `blue-grad-${uniqueId}`
   const softId = `soft-${uniqueId}`
@@ -278,8 +279,8 @@ export function useGlassSurface({
   const [size, setSize] = useState({ w: 400, h: 200 })
 
   useEffect(() => {
-    setSvgSupported(checkSupportsSvgFilters(filterId))
-  }, [filterId])
+    setSvgSupported(checkSupportsSvgFilters(baseFilterId))
+  }, [baseFilterId])
 
   useEffect(() => {
     if (!enabled || animating) return
@@ -313,7 +314,9 @@ export function useGlassSurface({
       update(box?.inlineSize ?? entry.contentRect.width, box?.blockSize ?? entry.contentRect.height)
     })
     ro.observe(el)
-    return () => {
+    const singlePass = redOffset === 0 && greenOffset === 0 && blueOffset === 0
+
+  return () => {
       ro.disconnect()
       if (timer !== null) window.clearTimeout(timer)
     }
@@ -393,6 +396,8 @@ export const GlassSurfaceSvg: React.FC<{ data: GlassSurfaceSvgData | null }> = (
     yChannel,
   } = data
 
+  const singlePass = redOffset === 0 && greenOffset === 0 && blueOffset === 0
+
   return (
     <svg
       aria-hidden="true"
@@ -419,55 +424,71 @@ export const GlassSurfaceSvg: React.FC<{ data: GlassSurfaceSvgData | null }> = (
             result="map"
           />
 
-          <feDisplacementMap
-            in="SourceGraphic"
-            in2="map"
-            scale={distortionScale + redOffset}
-            xChannelSelector={xChannel}
-            yChannelSelector={yChannel}
-            result="dispRed"
-          />
-          <feColorMatrix
-            in="dispRed"
-            type="matrix"
-            values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
-            result="red"
-          />
+          {singlePass ? (
+            <>
+              <feDisplacementMap
+                in="SourceGraphic"
+                in2="map"
+                scale={distortionScale}
+                xChannelSelector={xChannel}
+                yChannelSelector={yChannel}
+                result="disp"
+              />
+              <feComposite in="disp" in2="map" operator="in" />
+            </>
+          ) : (
+            <>
+              <feDisplacementMap
+                in="SourceGraphic"
+                in2="map"
+                scale={distortionScale + redOffset}
+                xChannelSelector={xChannel}
+                yChannelSelector={yChannel}
+                result="dispRed"
+              />
+              <feColorMatrix
+                in="dispRed"
+                type="matrix"
+                values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"
+                result="red"
+              />
 
-          <feDisplacementMap
-            in="SourceGraphic"
-            in2="map"
-            scale={distortionScale + greenOffset}
-            xChannelSelector={xChannel}
-            yChannelSelector={yChannel}
-            result="dispGreen"
-          />
-          <feColorMatrix
-            in="dispGreen"
-            type="matrix"
-            values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
-            result="green"
-          />
+              <feDisplacementMap
+                in="SourceGraphic"
+                in2="map"
+                scale={distortionScale + greenOffset}
+                xChannelSelector={xChannel}
+                yChannelSelector={yChannel}
+                result="dispGreen"
+              />
+              <feColorMatrix
+                in="dispGreen"
+                type="matrix"
+                values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0"
+                result="green"
+              />
 
-          <feDisplacementMap
-            in="SourceGraphic"
-            in2="map"
-            scale={distortionScale + blueOffset}
-            xChannelSelector={xChannel}
-            yChannelSelector={yChannel}
-            result="dispBlue"
-          />
-          <feColorMatrix
-            in="dispBlue"
-            type="matrix"
-            values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
-            result="blue"
-          />
+              <feDisplacementMap
+                in="SourceGraphic"
+                in2="map"
+                scale={distortionScale + blueOffset}
+                xChannelSelector={xChannel}
+                yChannelSelector={yChannel}
+                result="dispBlue"
+              />
+              <feColorMatrix
+                in="dispBlue"
+                type="matrix"
+                values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
+                result="blue"
+              />
 
-          <feBlend in="red" in2="green" mode="screen" result="rg" />
-          <feBlend in="rg" in2="blue" mode="screen" result="output" />
-          <feGaussianBlur in="output" stdDeviation={displace} result="blurred" />
-          <feComposite in="blurred" in2="map" operator="in" />
+              <feBlend in="red" in2="green" mode="screen" result="rg" />
+              <feBlend in="rg" in2="blue" mode="screen" result="output" />
+              <feGaussianBlur in="output" stdDeviation={displace} result="blurred" />
+              <feComposite in="blurred" in2="map" operator="in" />
+            </>
+          )}
         </filter>
       </defs>
     </svg>
@@ -484,6 +505,8 @@ const GlassSurface: React.FC<GlassSurfaceProps> = ({
   ...options
 }) => {
   const glass = useGlassSurface({ borderRadius, ...options })
+
+  const singlePass = redOffset === 0 && greenOffset === 0 && blueOffset === 0
 
   return (
     <div

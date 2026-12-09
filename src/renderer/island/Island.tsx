@@ -49,6 +49,7 @@ export const Island: React.FC = () => {
   const [nightLight, setNightLight] = useState(false)
   const [focusOn,    setFocusOn]    = useState(true)
   const [muted,      setMuted]      = useState(false)
+  const [islandVisible, setIslandVisible] = useState(true)
 
   // Calls / Audio tab state
   const [micMuted,          setMicMuted]          = useState(false)
@@ -259,20 +260,24 @@ export const Island: React.FC = () => {
   useEffect(() => () => {
     if (glassAnimTimerRef.current !== null) window.clearTimeout(glassAnimTimerRef.current)
   }, [])
+  const glassLevel    = Math.max(0, Math.min(100, config.appearance.glassLevel ?? 100))
+  const isHighGlass   = glassLevel >= 75
+  const glassFactor   = glassLevel / 100
   const liquidGlass   = useGlassSurface({
     enabled: isGlass,
     borderRadius: currentRadius,
     clipPath2d: isNotchMode ? buildNotchPath(targetW, targetH, notchEar, currentRadius) : undefined,
     edgeInsetX: notchEar,
     animating: glassAnimating,
-    backgroundOpacity: 0.06,
-    displace: 0.12,
-    saturation: 1.45,
-    distortionScale: -115,
+    refraction: glassLevel >= 20,
+    backgroundOpacity: isHighGlass ? 0.06 : 0.06 + (1 - glassFactor) * 0.24,
+    displace: isHighGlass ? 0.12 : 0.12 + (1 - glassFactor) * 0.08,
+    saturation: isHighGlass ? 1.45 : 1.15 + 0.3 * glassFactor,
+    distortionScale: isHighGlass ? -115 : Math.round(-115 * glassFactor),
     redOffset: 0,
-    greenOffset: 4,
-    blueOffset: 10,
-    bezelWidth: 22,
+    greenOffset: isHighGlass ? 4 : 0,
+    blueOffset: isHighGlass ? 10 : 0,
+    bezelWidth: isHighGlass ? 22 : Math.max(8, Math.round(22 * (0.4 + 0.6 * glassFactor))),
   })
   const autoExtracted = media?.albumArt ? artColor : (isLight ? '#111115' : '#ffffff')
   const accent        = config.appearance.autoAccent ? autoExtracted : config.appearance.accentColor
@@ -334,9 +339,13 @@ export const Island: React.FC = () => {
         active.blur()
       }
     }
+    const offVisibility = api.onVisibilityChange?.((vis: boolean) => {
+      setIslandVisible(vis)
+    })
     window.addEventListener('blur', onWindowBlur)
     return () => {
       offCursorOutside?.()
+      offVisibility?.()
       window.removeEventListener('blur', onWindowBlur)
     }
   }, [api, camActive, openAudioMenu, doCollapse])
@@ -826,7 +835,7 @@ export const Island: React.FC = () => {
   ]
 
   return (
-    <div className="island-root">
+    <div className={`island-root${islandVisible ? '' : ' is-hidden'}`}>
       <motion.div
         ref={liquidGlass.ref}
         className={`${expanded ? 'island-panel' : 'island-pill'}${isLight ? ' theme-light' : ''}${isGlass ? ' theme-glass' : ''}${isNotchMode ? ' notch-mode' : ''}`}
