@@ -270,14 +270,14 @@ export const Island: React.FC = () => {
     edgeInsetX: notchEar,
     animating: glassAnimating,
     refraction: glassLevel >= 20,
-    backgroundOpacity: isHighGlass ? 0.06 : 0.06 + (1 - glassFactor) * 0.24,
-    displace: isHighGlass ? 0.12 : 0.12 + (1 - glassFactor) * 0.08,
-    saturation: isHighGlass ? 1.45 : 1.15 + 0.3 * glassFactor,
-    distortionScale: isHighGlass ? -115 : Math.round(-115 * glassFactor),
+    backgroundOpacity: isHighGlass ? 0.07 : 0.07 + (1 - glassFactor) * 0.15,
+    displace: isHighGlass ? 2 : Math.max(0.5, Number((2 * glassFactor).toFixed(1))),
+    saturation: isHighGlass ? 1.85 : 1.25 + 0.6 * glassFactor,
+    distortionScale: isHighGlass ? 80 : Math.round(80 * glassFactor),
     redOffset: 0,
-    greenOffset: isHighGlass ? 4 : 0,
-    blueOffset: isHighGlass ? 10 : 0,
-    bezelWidth: isHighGlass ? 22 : Math.max(8, Math.round(22 * (0.4 + 0.6 * glassFactor))),
+    greenOffset: 0,
+    blueOffset: isHighGlass ? 10 : Number((10 * glassFactor).toFixed(1)),
+    bezelWidth: isHighGlass ? 28 : Math.max(10, Math.round(28 * (0.4 + 0.6 * glassFactor))),
   })
   const autoExtracted = media?.albumArt ? artColor : (isLight ? '#111115' : '#ffffff')
   const accent        = config.appearance.autoAccent ? autoExtracted : config.appearance.accentColor
