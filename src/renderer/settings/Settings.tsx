@@ -177,6 +177,7 @@ export const Settings: React.FC = () => {
   const activeSurface = SURFACE_OPTIONS.find((s) => s.id === surface) ?? SURFACE_OPTIONS[0]
   const isLight = surface === 'white'
   const isGlass = surface === 'glass'
+  const settingsSurface = isGlass ? SURFACE_OPTIONS[0] : activeSurface
 
   const visibleTabs = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -190,22 +191,17 @@ export const Settings: React.FC = () => {
       style={{
         ...styles.root,
         position: 'relative',
-        background: isGlass
-          ? 'linear-gradient(155deg, rgba(26, 28, 38, 0.88) 0%, rgba(14, 15, 22, 0.92) 100%)'
-          : activeSurface.bg,
-        border: isGlass ? '1px solid rgba(255, 255, 255, 0.18)' : activeSurface.border,
-        color: activeSurface.text,
+        background: settingsSurface.bg,
+        border: settingsSurface.border,
+        color: settingsSurface.text,
         fontFamily: activeFont.family,
-        ...(isGlass ? {
-          boxShadow: 'inset 0 1px 0 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 0 rgba(255, 255, 255, 0.06), 0 16px 40px rgba(0, 0, 0, 0.35)',
-        } : {}),
         ...({
-          '--ln-text': activeSurface.text,
-          '--ln-sub': activeSurface.subText,
+          '--ln-text': settingsSurface.text,
+          '--ln-sub': settingsSurface.subText,
           '--ln-hair': isLight ? 'rgba(0,0,0,0.09)' : 'rgba(255,255,255,0.08)',
           '--ln-border-md': isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)',
-          '--ln-card': isLight ? 'rgba(0,0,0,0.035)' : isGlass ? 'rgba(0,0,0,0.24)' : 'rgba(255,255,255,0.035)',
-          '--ln-chip': isLight ? 'rgba(0,0,0,0.05)' : isGlass ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.04)',
+          '--ln-card': isLight ? 'rgba(0,0,0,0.035)' : 'rgba(255,255,255,0.035)',
+          '--ln-chip': isLight ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.04)',
           '--ln-chip-active': isLight ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.16)',
           '--ln-chip-border-active': isLight ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.42)',
           '--ln-seg-active-bg': isLight ? '#111115' : '#ffffff',
