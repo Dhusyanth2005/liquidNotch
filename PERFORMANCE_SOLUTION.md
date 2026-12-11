@@ -1,9 +1,9 @@
-# LiquidNotch — Windows Integration & Performance Solution
+# VizionDeck — Windows Integration & Performance Solution
 
 ## 1. Root Cause Analysis
 
 ### Why the app & audio stutter
-LiquidNotch currently spawns heavy background `powershell.exe` processes that compile C# (`Add-Type` -> `csc.exe`) repeatedly:
+VizionDeck currently spawns heavy background `powershell.exe` processes that compile C# (`Add-Type` -> `csc.exe`) repeatedly:
 1. **`keepHiddenTimer`** (`src/main/index.ts`) calls `native.hideWindowsTaskbar()` every **2 seconds**, spawning a new `powershell.exe` and compiling `TBHide`.
 2. **`startAppsPolling`** (`src/main/ipcHandlers.ts`) calls `native.getRunningApps()` every **8 seconds**, spawning `powershell.exe` and compiling `IconExtractor` (`System.Drawing` + `EnumWindows`).
 3. Repeated `csc.exe` compilation spikes CPU and disk I/O continuously, causing audio playback (`Feishin` / `mpv`) and Electron's UI/hover loop to stutter.
@@ -15,7 +15,7 @@ LiquidNotch currently spawns heavy background `powershell.exe` processes that co
 ### Why we should NOT directly modify `explorer.exe` / Windows' taskbar UI
 - Windows 11's taskbar (`Shell_TrayWnd`) is rendered inside `explorer.exe` using private internal XAML/WinUI APIs.
 - Modifying it requires C++ DLL injection into `explorer.exe` (like Windhawk/ExplorerPatcher), which breaks on Windows updates and triggers antivirus/Defender flags.
-- Keeping LiquidNotch's own React/Electron taskbar gives full UI control; hiding `Shell_TrayWnd` itself (`ShowWindow(h, 0)`) takes `< 0.01ms` and causes **zero** lag when done without spawning PowerShell repeatedly.
+- Keeping VizionDeck's own React/Electron taskbar gives full UI control; hiding `Shell_TrayWnd` itself (`ShowWindow(h, 0)`) takes `< 0.01ms` and causes **zero** lag when done without spawning PowerShell repeatedly.
 
 ---
 
@@ -39,4 +39,4 @@ Replace all `setInterval` polling that spawns `powershell.exe` with **single per
 - Optionally pause Core Audio peak checks (`AudioCheckW`) for 1–2 seconds when an audio endpoint change is detected, relying on SMTC + window title during the handoff.
 
 ### D. Optional Long-Term Upgrade: Native C++ Addon (`.node`)
-- Moving `ShowWindow`, `GetForegroundWindow`, `EnumWindows`, `IAudioEndpointVolume`, and `IAudioMeterInformation` into a small prebuilt N-API C++ addon (`native/prebuilt/liquidnotch_native.node`, which `nativeBridge.ts` already has a `tryAddon()` hook for) removes **all** `powershell.exe` child processes completely (< 0.1ms direct Win32 calls).
+- Moving `ShowWindow`, `GetForegroundWindow`, `EnumWindows`, `IAudioEndpointVolume`, and `IAudioMeterInformation` into a small prebuilt N-API C++ addon (`native/prebuilt/viziondeck_native.node`, which `nativeBridge.ts` already has a `tryAddon()` hook for) removes **all** `powershell.exe` child processes completely (< 0.1ms direct Win32 calls).

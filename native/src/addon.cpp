@@ -33,4 +33,4 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     return exports;
 }
 
-NODE_API_MODULE(liquidnotch_native, Init)
+NODE_API_MODULE(viziondeck_native, Init)

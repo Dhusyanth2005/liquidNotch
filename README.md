@@ -1,4 +1,4 @@
-# 🌊 LiquidNotch
+# 🌊 VizionDeck
 
 > **iOS/macOS-inspired Liquid Glass desktop experience for Windows 11**
 
@@ -62,7 +62,7 @@ npm run package
 ## 📁 Project Structure
 
 ```
-LiquidNotch/
+VizionDeck/
 ├── src/
 │   ├── main/           # Electron main process
 │   ├── preload/        # Context bridge scripts (per window)
@@ -139,4 +139,4 @@ node-gyp build
 
 ## 📄 License
 
-MIT © LiquidNotch
+MIT © VizionDeck

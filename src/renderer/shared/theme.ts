@@ -1,4 +1,4 @@
-// LiquidNotch Design System — Shared Theme Tokens
+// VizionDeck Design System — Shared Theme Tokens
 
 export const theme = {
   // Glass effect variables

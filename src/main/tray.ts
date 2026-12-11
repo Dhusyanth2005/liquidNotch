@@ -13,10 +13,10 @@ export function setupTray(wm: WindowManager): Tray {
   }
 
   const tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon)
-  tray.setToolTip('LiquidNotch')
+  tray.setToolTip('VizionDeck')
 
   const contextMenu = Menu.buildFromTemplate([
-    { label: 'LiquidNotch', enabled: false },
+    { label: 'VizionDeck', enabled: false },
     { type: 'separator' },
     { label: 'Settings', click: () => wm.createSettingsWindow() },
     { label: 'Quick Controls', click: () => wm.toggleControls() },

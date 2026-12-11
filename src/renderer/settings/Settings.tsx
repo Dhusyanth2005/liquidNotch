@@ -217,7 +217,7 @@ export const Settings: React.FC = () => {
           <div style={styles.logo} aria-hidden>
             <div style={styles.logoPill} />
           </div>
-          <span style={styles.brandName}>LiquidNotch</span>
+          <span style={styles.brandName}>VizionDeck</span>
           <span style={styles.version}>{APP_VERSION}</span>
         </div>
         <button
@@ -339,7 +339,7 @@ export const Settings: React.FC = () => {
                       stroke={isLight ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.14)'}
                     />
                   )}
-                  {/* Exact LiquidNotch Taskbar pill / docked notch / blurred edge */}
+                  {/* Exact VizionDeck Taskbar pill / docked notch / blurred edge */}
                   <div
                     onMouseMove={(e) => {
                       if ((taskbarMode === 'floating' || taskbarMode === 'docked') && showDockedEffect) {
@@ -1124,7 +1124,7 @@ export const Settings: React.FC = () => {
                   <div style={styles.rowText}>
                     <div style={styles.rowLabel}>Run at startup</div>
                     <div style={styles.rowDesc}>
-                      Automatically launch LiquidNotch when you sign in to Windows so your notch and taskbar are ready right away.
+                      Automatically launch VizionDeck when you sign in to Windows so your notch and taskbar are ready right away.
                     </div>
                   </div>
                   <Toggle checked={runAtStartup} onChange={setRunAtStartup} label="Run at startup" />
@@ -1467,7 +1467,7 @@ export const Settings: React.FC = () => {
               <div style={styles.card}>
                 <div style={styles.row}>
                   <div style={styles.rowText}>
-                    <div style={styles.rowLabel}>LiquidNotch</div>
+                    <div style={styles.rowLabel}>VizionDeck</div>
                     <div style={styles.rowDesc}>
                       Version {updateStatus.currentVersion || APP_VERSION} · Windows 11 Dynamic Island & Taskbar
                     </div>
@@ -1475,7 +1475,7 @@ export const Settings: React.FC = () => {
                   <button
                     type="button"
                     style={styles.updateActionBtn}
-                    onClick={() => (window as any).electronAPI?.openExternal?.('https://github.com/Dhusyanth2005/liquidNotch')}
+                    onClick={() => (window as any).electronAPI?.openExternal?.('https://github.com/Dhusyanth2005/vizion')}
                   >
                     GitHub
                   </button>

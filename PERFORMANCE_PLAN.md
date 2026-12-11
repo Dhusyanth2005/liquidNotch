@@ -1,6 +1,6 @@
-# LiquidNotch — Performance & Success Roadmap
+# VizionDeck — Performance & Success Roadmap
 
-Goal: Make **LiquidNotch** run smoothly on all Windows 11 laptops (including 8 GB RAM / integrated GPU systems and during heavy workloads like Google Meet, multi-tab browsers, and IDEs) with **zero freezes**, **zero PowerShell background processes**, and **~200–280 MB total RAM**.
+Goal: Make **VizionDeck** run smoothly on all Windows 11 laptops (including 8 GB RAM / integrated GPU systems and during heavy workloads like Google Meet, multi-tab browsers, and IDEs) with **zero freezes**, **zero PowerShell background processes**, and **~200–280 MB total RAM**.
 
 ---
 
@@ -70,7 +70,7 @@ Goal: Make **LiquidNotch** run smoothly on all Windows 11 laptops (including 8 G
 *Make it safe and dependable for end users on any Windows 11 machine.*
 
 1. **Taskbar Crash-Safety Watchdog**
-   - Guarantee the native Windows taskbar (`Shell_TrayWnd`) is **always** restored if LiquidNotch exits unexpectedly or crashes (native exit hook / lightweight guard).
+   - Guarantee the native Windows taskbar (`Shell_TrayWnd`) is **always** restored if VizionDeck exits unexpectedly or crashes (native exit hook / lightweight guard).
 2. **DPI & Multi-Monitor Matrix Testing**
    - Verify **Floating**, **Docked**, and **Blurred** Taskbar + **Island** / **Notch** + **Launchpad** at `100%`, `125%`, and `150%` Windows DPI scaling (`1366×768`, `1920×1080`, `2560×1440`).
 3. **Installer, Startup & Auto-Update**

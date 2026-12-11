@@ -1,7 +1,7 @@
 {
   "targets": [
     {
-      "target_name": "liquidnotch_native",
+      "target_name": "viziondeck_native",
       "cflags!": ["-fno-exceptions"],
       "cflags_cc!": ["-fno-exceptions"],
       "sources": [

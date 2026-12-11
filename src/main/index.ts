@@ -47,7 +47,7 @@ process.on('exit',    restoreTaskbar)
 process.on('SIGINT',  () => { restoreTaskbar(); process.exit(0) })
 process.on('SIGTERM', () => { restoreTaskbar(); process.exit(0) })
 process.on('uncaughtException', (err) => {
-  console.error('[LiquidNotch] uncaughtException:', err)
+  console.error('[VizionDeck] uncaughtException:', err)
   restoreTaskbar()
   process.exit(1)
 })
@@ -63,7 +63,7 @@ if (!gotTheLock) {
 
 app.whenReady().then(async () => {
   if (!gotTheLock) return
-  electronApp.setAppUserModelId('com.liquidnotch.app')
+  electronApp.setAppUserModelId('com.viziondeck.app')
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)

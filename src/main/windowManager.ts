@@ -435,7 +435,7 @@ export class WindowManager {
       y: Math.round(waY + (waH - h) / 2) + 45,
       minWidth: 840,
       minHeight: 580,
-      title: 'LiquidNotch Settings',
+      title: 'VizionDeck Settings',
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',

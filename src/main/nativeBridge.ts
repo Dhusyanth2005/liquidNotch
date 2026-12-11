@@ -12,7 +12,7 @@ import { tmpdir } from 'os'
 // ─── PS runner ───────────────────────────────────────────────────────────────
 
 function runPS(script: string, timeoutMs = 10_000): Promise<string> {
-  const tmp = join(tmpdir(), `liquidnotch_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
+  const tmp = join(tmpdir(), `viziondeck_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
   writeFileSync(tmp, `\uFEFF${script}`, 'utf8')
   return new Promise(resolve => {
     let out = ''
@@ -30,7 +30,7 @@ function runPS(script: string, timeoutMs = 10_000): Promise<string> {
 }
 
 function runPSSync(script: string, timeoutMs = 6_000): string {
-  const tmp = join(tmpdir(), `liquidnotch_s_${Date.now()}.ps1`)
+  const tmp = join(tmpdir(), `viziondeck_s_${Date.now()}.ps1`)
   writeFileSync(tmp, `\uFEFF${script}`, 'utf8')
   try {
     const r = spawnSync(
@@ -63,7 +63,7 @@ function spawnPSWatcher(
 
   const start = () => {
     if (stopped) return
-    tmpPath = join(tmpdir(), `liquidnotch_${tag}_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
+    tmpPath = join(tmpdir(), `viziondeck_${tag}_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
     writeFileSync(tmpPath, `\uFEFF${script}`, 'utf8')
     child = spawn(
       'powershell.exe',
@@ -485,7 +485,7 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     }
 }
 `
-  _ctrlTmp = join(tmpdir(), `liquidnotch_ctrl_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
+  _ctrlTmp = join(tmpdir(), `viziondeck_ctrl_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
   writeFileSync(_ctrlTmp, `\uFEFF${script}`, 'utf8')
   const child = spawn(
     'powershell.exe',
@@ -634,7 +634,7 @@ async function tryMusicBrainzArt(title: string, artist: string): Promise<string 
   const q = artist ? `recording:"${title}" AND artist:"${artist}"` : `recording:"${title}"`
   const data = await fetchJson(
     `https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(q)}&fmt=json&limit=4`,
-    { 'User-Agent': 'LiquidNotch/1.0 (https://github.com/Dhusyanth2005/liquidNotch)' }
+    { 'User-Agent': 'VizionDeck/1.0 (https://github.com/Dhusyanth2005/vizion)' }
   )
   const recs: any[] = Array.isArray(data?.recordings) ? data.recordings : []
   for (const rec of recs) {
@@ -803,7 +803,7 @@ let _addon: any = null
 function tryAddon(): any {
   if (_addon !== null) return _addon
   try {
-    const p = join(electronApp.getAppPath(), 'native/prebuilt/liquidnotch_native.node')
+    const p = join(electronApp.getAppPath(), 'native/prebuilt/viziondeck_native.node')
     _addon = require(p)
     console.log('[NativeBridge] C++ addon loaded')
   } catch { _addon = false }
@@ -1138,7 +1138,7 @@ while ($true) {
                 $pname = $info.name
                 if ($pname -in $skip) { continue }
                 $n = $pname.ToLower()
-                if ($n -like '*electron*' -or $n -like '*liquidnotch*') { continue }
+                if ($n -like '*electron*' -or $n -like '*viziondeck*') { continue }
                 $t = [IconExtractor]::GetTitle($hwl)
                 if ([string]::IsNullOrEmpty($t)) { continue }
                 $exe = if ($info.exe) { $info.exe } else { $pname }
@@ -1218,7 +1218,7 @@ while ($true) {
     Start-Sleep -Milliseconds 180
 }
 `
-  _win32Tmp = join(tmpdir(), `liquidnotch_win32_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
+  _win32Tmp = join(tmpdir(), `viziondeck_win32_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
   writeFileSync(_win32Tmp, `\uFEFF${script}`, 'utf8')
   const child = spawn(
     'powershell.exe',
@@ -1559,7 +1559,7 @@ while ($true) {
     Start-Sleep -Milliseconds 450
 }
 `
-  _winrtTmp = join(tmpdir(), `liquidnotch_winrt_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
+  _winrtTmp = join(tmpdir(), `viziondeck_winrt_${Date.now()}_${Math.random().toString(36).slice(2)}.ps1`)
   writeFileSync(_winrtTmp, `\uFEFF${script}`, 'utf8')
   const child = spawn(
     'powershell.exe',
@@ -1803,7 +1803,7 @@ foreach ($pair in [IconExtractor]::ListWindows()) {
     $pname = $info.name
     if ($pname -in $skip) { continue }
     $n = $pname.ToLower()
-    if ($n -like '*electron*' -or $n -like '*liquidnotch*') { continue }
+    if ($n -like '*electron*' -or $n -like '*viziondeck*') { continue }
     $t = [IconExtractor]::GetTitle($hwl)
     if ([string]::IsNullOrEmpty($t)) { continue }
     $exe = if ($info.exe) { $info.exe } else { $pname }
@@ -1924,7 +1924,7 @@ if($pid -gt 0){
     try{ $wsh=New-Object -ComObject WScript.Shell; $wsh.AppActivate([int]$pid)|Out-Null }catch{}
 }
 `
-    const tmp = join(tmpdir(), `liquidnotch_focus_${Date.now()}.ps1`)
+    const tmp = join(tmpdir(), `viziondeck_focus_${Date.now()}.ps1`)
     writeFileSync(tmp, `\uFEFF${script}`, 'utf8')
     return new Promise<void>(resolve => {
       const child = spawn('powershell.exe',
@@ -2855,7 +2855,7 @@ ConvertTo-Json -InputObject @($list) -Compress -Depth 2
 
   /**
    * Watches the active foreground window via a single persistent PowerShell process.
-   * Calls onChange(true) when on Desktop (or LiquidNotch itself), onChange(false) when inside an app.
+   * Calls onChange(true) when on Desktop (or VizionDeck itself), onChange(false) when inside an app.
    */
   watchForegroundDesktop(onChange: (onDesktop: boolean) => void): () => void {
     _win32FgListeners.add(onChange)
@@ -2932,7 +2932,7 @@ public class MediaKey { [DllImport("user32.dll")] public static extern void keyb
 Start-Sleep -Milliseconds 50
 [MediaKey]::keybd_event(${vk},0,2,[UIntPtr]::Zero)
 `
-  const tmp = join(tmpdir(), `liquidnotch_key_${Date.now()}.ps1`)
+  const tmp = join(tmpdir(), `viziondeck_key_${Date.now()}.ps1`)
   writeFileSync(tmp, `\uFEFF${script}`, 'utf8')
   const child = spawn('powershell.exe',
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmp],

@@ -1064,7 +1064,7 @@ export const Island: React.FC = () => {
               ) : (
                 <div className="pill-idle">
                   <div className="pill-dot" />
-                  <span className="pill-label">LiquidNotch</span>
+                  <span className="pill-label">VizionDeck</span>
                 </div>
               )}
             </motion.div>

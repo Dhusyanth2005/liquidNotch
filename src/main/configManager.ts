@@ -14,7 +14,7 @@ export class ConfigManager {
 
   constructor() {
     this.store = new Store<AppConfig>({
-      name: 'liquidnotch-config',
+      name: 'viziondeck-config',
       defaults: DEFAULT_APP_CONFIG,
     })
   }
